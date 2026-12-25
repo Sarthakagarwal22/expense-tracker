@@ -35,12 +35,8 @@ const SUMMARY_CACHE_PREFIX = 'expense_tracker_summary_cache_';
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 25000,
+  timeout: 60000,
   withCredentials: true,
-  headers: {
-    // Bypass ngrok's free-tier browser interstitial page for API calls
-    'ngrok-skip-browser-warning': 'true',
-  },
 });
 
 /** Updates the API base URL at runtime (e.g., for a LAN IP or production server). */

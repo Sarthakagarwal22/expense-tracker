@@ -7,7 +7,10 @@ import {
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Linking from 'expo-linking';
+
+const PENDING_SMS_URL_KEY = 'expense_tracker_pending_sms_url';
 import { LoginScreen } from '../screens/LoginScreen';
 import { DashboardScreen } from '../screens/DashboardScreen';
 import { ExpensesScreen } from '../screens/ExpensesScreen';
@@ -164,16 +167,30 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
   // e.g. expensetracker://add-from-sms?sender=JD-HDFCBK-S&text=Sent%20Rs.500%20to%20Zepto
   const handleIncomingSmsUrl = useCallback(
     async (url: string | null) => {
-      if (!url || !user || !household) {
+      if (!url || !/add-from-sms(?:[?#]|$)/i.test(url)) {
         return;
       }
-      if (!/add-from-sms(?:[?#]|$)/i.test(url)) {
+
+      // If logged out or without a household yet, save the SMS link so it is
+      // automatically processed as soon as the user signs back in.
+      if (!user || !household) {
+        try {
+          await AsyncStorage.setItem(PENDING_SMS_URL_KEY, url);
+        } catch {
+          // Ignore storage write errors
+        }
         return;
       }
+
       if (lastHandledSmsUrlRef.current === url) {
         return;
       }
       lastHandledSmsUrlRef.current = url;
+      try {
+        await AsyncStorage.removeItem(PENDING_SMS_URL_KEY);
+      } catch {
+        // Ignore cleanup errors
+      }
 
       const parsedUrl = Linking.parse(url);
       const rawText = parsedUrl.queryParams?.text;
@@ -223,10 +240,6 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
   );
 
   useEffect(() => {
-    if (!user || !household) {
-      return;
-    }
-
     Linking.getInitialURL()
       .then((initialUrl) => void handleIncomingSmsUrl(initialUrl))
       .catch(() => {});
@@ -238,6 +251,20 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
     return () => {
       subscription.remove();
     };
+  }, [handleIncomingSmsUrl]);
+
+  // Replay any SMS link that arrived while the user was logged out
+  useEffect(() => {
+    if (!user || !household) {
+      return;
+    }
+    AsyncStorage.getItem(PENDING_SMS_URL_KEY)
+      .then((pendingUrl) => {
+        if (pendingUrl) {
+          void handleIncomingSmsUrl(pendingUrl);
+        }
+      })
+      .catch(() => {});
   }, [user, household, handleIncomingSmsUrl]);
 
   return (

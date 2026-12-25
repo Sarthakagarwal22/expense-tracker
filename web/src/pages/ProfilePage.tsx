@@ -18,13 +18,28 @@ export interface ProfilePageProps {
   onLogout: () => void;
 }
 
-const IOS_DEEP_LINK_TEMPLATE = 'expensetracker://add-from-sms?text=';
+const IOS_DEEP_LINK_TEMPLATE = 'expensetracker://add-from-sms?sender=&text=';
 
 /** User profile page with account info, logout action, and bank automation setup guide. */
 export function ProfilePage({ user, household, onLogout }: ProfilePageProps) {
   const [showAutomation, setShowAutomation] = useState(false);
   const [platform, setPlatform] = useState<'ios' | 'android'>('ios');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [notifStatus, setNotifStatus] = useState<string>(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported'
+  );
+
+  const webHashTemplate = `${window.location.origin}/add-from-sms#sender=&text=`;
+
+  const handleEnableNotifications = async () => {
+    if (!('Notification' in window)) {
+      return;
+    }
+    const result = await Notification.requestPermission();
+    setNotifStatus(result);
+  };
 
   const userInitial = (
     user.name?.trim()[0] ||
@@ -207,9 +222,53 @@ export function ProfilePage({ user, household, onLogout }: ProfilePageProps) {
                   border: '1px solid var(--border-color)',
                 }}
               >
-                <code style={{ fontSize: 13, wordBreak: 'break-all' }}>
-                  {IOS_DEEP_LINK_TEMPLATE}
-                </code>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--primary)', marginBottom: 4 }}>
+                    WEB APP URL (RECOMMENDED — NEVER EXPIRES, # NEVER SENT TO SERVER)
+                  </div>
+                  <code style={{ fontSize: 13, wordBreak: 'break-all' }}>
+                    {webHashTemplate}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void handleCopy('web-hash-url', webHashTemplate)}
+                >
+                  {copiedKey === 'web-hash-url' ? (
+                    <>
+                      <Check size={14} aria-hidden="true" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={14} aria-hidden="true" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  padding: '10px 12px',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: 'var(--bg-subtle)',
+                  border: '1px solid var(--border-color)',
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
+                    NATIVE APP URL SCHEME
+                  </div>
+                  <code style={{ fontSize: 13, wordBreak: 'break-all' }}>
+                    {IOS_DEEP_LINK_TEMPLATE}
+                  </code>
+                </div>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -228,6 +287,18 @@ export function ProfilePage({ user, household, onLogout }: ProfilePageProps) {
                   )}
                 </button>
               </div>
+
+              {notifStatus !== 'unsupported' && notifStatus !== 'granted' && (
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => void handleEnableNotifications()}
+                  >
+                    Enable Browser Notifications
+                  </button>
+                </div>
+              )}
 
               <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
                 <Smartphone

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
+import { AddFromSmsPage, PENDING_SMS_STORAGE_KEY } from './pages/AddFromSmsPage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ExpensesPage } from './pages/ExpensesPage';
@@ -123,11 +124,42 @@ function AppContent() {
     }
     didInitRef.current = true;
 
+    // If the user opened /add-from-sms#sender=...&text=... before authenticating,
+    // stash the SMS strictly in browser sessionStorage and wipe the URL hash so
+    // it survives the Google OAuth redirect and never touches any server.
+    if (window.location.pathname.startsWith('/add-from-sms') && window.location.hash) {
+      const hashParams = new URLSearchParams(window.location.hash.slice(1));
+      const smsText = hashParams.get('text');
+      const smsSender = hashParams.get('sender');
+      if (smsText && smsText.trim()) {
+        try {
+          sessionStorage.setItem(
+            PENDING_SMS_STORAGE_KEY,
+            JSON.stringify({ sender: smsSender?.trim() || null, text: smsText })
+          );
+        } catch {
+          // Ignore storage failures
+        }
+        window.history.replaceState({}, '', '/add-from-sms');
+      }
+    }
+
     const params = new URLSearchParams(window.location.search);
     const urlToken = params.get('token');
     if (urlToken) {
       setStoredToken(urlToken);
-      window.history.replaceState({}, '', '/');
+      let nextPath = '/';
+      try {
+        if (sessionStorage.getItem(PENDING_SMS_STORAGE_KEY)) {
+          nextPath = '/add-from-sms';
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      window.history.replaceState({}, '', nextPath);
+      if (nextPath !== '/') {
+        navigate(nextPath, { replace: true });
+      }
     }
     void loadSession();
   }, [loadSession]);
@@ -200,7 +232,8 @@ function AppContent() {
     const needsCategories =
       location.pathname.startsWith('/expenses') ||
       location.pathname.startsWith('/budgets') ||
-      location.pathname.startsWith('/categories');
+      location.pathname.startsWith('/categories') ||
+      location.pathname.startsWith('/add-from-sms');
 
     if (needsMembers && !membersLoadedRef.current) {
       void refreshHouseholds();
@@ -356,6 +389,17 @@ function AppContent() {
                         currentUserId={user.id}
                         onSelectHousehold={handleSelectHousehold}
                         onRefresh={refreshHouseholds}
+                      />
+                    }
+                  />
+                  <Route
+                    path="/add-from-sms"
+                    element={
+                      <AddFromSmsPage
+                        user={user}
+                        household={activeHousehold}
+                        categories={categories}
+                        onRefreshCategories={() => refreshCategories(activeHousehold?.id)}
                       />
                     }
                   />

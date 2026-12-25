@@ -1,0 +1,10 @@
+{
+  "name": "Household Expense Tracker",
+  "short_name": "Expenses",
+  "description": "Track shared household expenses and monthly budgets with private on-device SMS parsing.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#4f46e5",
+  "orientation": "portrait"
+}

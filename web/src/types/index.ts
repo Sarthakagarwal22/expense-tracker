@@ -151,3 +151,41 @@ export interface ExpensePayload {
   categoryId?: number | null;
   contributors?: { user_id: number; amount: number }[];
 }
+
+export type SmsSenderTrust = 'BANK' | 'COMMERCIAL' | 'UNTRUSTED' | 'ABSENT';
+
+export type SmsKind =
+  | 'debit'
+  | 'credit'
+  | 'card_bill'
+  | 'reversal'
+  | 'upcoming'
+  | 'financial_unparsed'
+  | 'non_financial';
+
+export interface ParsedBankExpense {
+  isTransaction: boolean;
+  isDebit: boolean;
+  canAutoBook: boolean;
+  smsKind: SmsKind;
+  sender: string | null;
+  senderTrust: SmsSenderTrust;
+  refId: string | null;
+  amount: number | null;
+  description: string;
+  date: string;
+  accountHint: string | null;
+  suggestedCategoryName: string;
+  categoryId: number | null;
+  confidence: 'high' | 'medium' | 'low';
+  rawText: string;
+  reason?: string;
+}
+
+export interface ExpensePrefill {
+  amount?: number;
+  description?: string;
+  date?: string;
+  categoryId?: number | null;
+  sourceNote?: string;
+}
