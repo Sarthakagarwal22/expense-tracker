@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Environment variables (NEVER commit secrets)
+.env
+.env.*
+!.env.example
+
+# Build outputs
+dist/
+build/
+web/dist/
+
+# Mobile / Expo / Android build artifacts
+mobile/.expo/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/.gradle/
+mobile/android/local.properties
+*.apk
+*.aab
+*.ipa
+*.jks
+*.keystore
+
+# Logs & OS junk
+*.log
+npm-debug.log*
+yarn-error.log*
+.DS_Store

@@ -1,0 +1,1456 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import axios from 'axios';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import DateTimePicker, {
+  type DateTimePickerEvent,
+} from '@react-native-community/datetimepicker';
+import { categoriesApi, expensesApi, queueOfflineExpense } from '../services/api';
+import {
+  formatExpenseNotification,
+  notifyExpenseUpdate,
+} from '../services/notifications';
+import type {
+  Category,
+  Expense,
+  ExpensePayload,
+  ExpensePrefill,
+  Household,
+  HouseholdMember,
+} from '../types';
+
+export interface AddExpenseScreenProps {
+  household: Household;
+  categories: Category[];
+  currentUserId: number;
+  initialExpense?: Expense;
+  prefill?: ExpensePrefill;
+  onSaved: () => void;
+  onEnsureCategoriesLoaded?: () => Promise<void>;
+  onEnsureMembersLoaded?: () => Promise<void>;
+  onCategoryCreated?: (category: Category) => void;
+}
+
+interface SplitEntry {
+  selected: boolean;
+  amount: string;
+}
+
+function getTodayDateString(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function normalizeDateInput(value?: string): string {
+  if (!value) {
+    return getTodayDateString();
+  }
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim());
+  return match ? match[1] : getTodayDateString();
+}
+
+function formatDateToIso(dateObj: Date): string {
+  const year = dateObj.getFullYear();
+  const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const day = String(dateObj.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function parseIsoDateToLocal(value: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) {
+    return new Date();
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(year, month - 1, day);
+  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+}
+
+function formatDisplayDate(value: string): string {
+  const parsed = parseIsoDateToLocal(value);
+  return parsed.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function isValidDateString(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) {
+    return false;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(year, month - 1, day);
+  return (
+    parsed.getFullYear() === year &&
+    parsed.getMonth() === month - 1 &&
+    parsed.getDate() === day
+  );
+}
+
+function isNetworkError(error: unknown): boolean {
+  if (axios.isAxiosError(error)) {
+    return !error.response;
+  }
+  if (typeof error === 'object' && error !== null) {
+    const maybeErr = error as { response?: unknown; message?: unknown };
+    if (maybeErr.response) {
+      return false;
+    }
+    if (typeof maybeErr.message === 'string') {
+      const msg = maybeErr.message.toLowerCase();
+      return (
+        msg.includes('network') ||
+        msg.includes('timeout') ||
+        msg.includes('econnrefused')
+      );
+    }
+  }
+  return false;
+}
+
+function extractErrorMessage(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    const data = error.response?.data as
+      | { error?: string; message?: string }
+      | undefined;
+    if (data?.error) {
+      return data.error;
+    }
+    if (data?.message) {
+      return data.message;
+    }
+    if (error.message) {
+      return error.message;
+    }
+  }
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return 'Failed to save expense. Please try again.';
+}
+
+function buildInitialSplits(
+  members: HouseholdMember[],
+  currentUserId: number,
+  initialExpense?: Expense
+): Record<number, SplitEntry> {
+  const splits: Record<number, SplitEntry> = {};
+
+  if (initialExpense?.contributors && initialExpense.contributors.length > 0) {
+    const contributorMap = new Map<number, number>();
+    for (const contributor of initialExpense.contributors) {
+      contributorMap.set(contributor.user_id, Number(contributor.amount));
+    }
+
+    for (const member of members) {
+      const existingAmount = contributorMap.get(member.id);
+      splits[member.id] = {
+        selected: existingAmount !== undefined,
+        amount:
+          existingAmount !== undefined && Number.isFinite(existingAmount)
+            ? existingAmount.toFixed(2)
+            : '',
+      };
+    }
+    return splits;
+  }
+
+  const defaultId = members.some((m) => m.id === currentUserId)
+    ? currentUserId
+    : members[0]?.id;
+
+  for (const member of members) {
+    splits[member.id] = {
+      selected: member.id === defaultId,
+      amount: '',
+    };
+  }
+
+  return splits;
+}
+
+export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
+  household,
+  categories,
+  currentUserId,
+  initialExpense,
+  prefill,
+  onSaved,
+  onEnsureCategoriesLoaded,
+  onEnsureMembersLoaded,
+  onCategoryCreated,
+}) => {
+  const isEditing = Boolean(initialExpense);
+  const enableContributors = household.enable_contributors !== false;
+
+  const members = useMemo<HouseholdMember[]>(() => {
+    const baseMembers: HouseholdMember[] =
+      household.members && household.members.length > 0
+        ? [...household.members]
+        : [
+            {
+              id: currentUserId,
+              name: 'You',
+              email: '',
+              picture: null,
+              role: household.role ?? 'member',
+              joined_at: household.created_at ?? '',
+            },
+          ];
+
+    if (initialExpense?.contributors) {
+      for (const contributor of initialExpense.contributors) {
+        if (!baseMembers.some((m) => m.id === contributor.user_id)) {
+          baseMembers.push({
+            id: contributor.user_id,
+            name:
+              contributor.name ||
+              contributor.email ||
+              `User #${contributor.user_id}`,
+            email: contributor.email || '',
+            picture: contributor.picture ?? null,
+            role: 'member',
+            joined_at: '',
+          });
+        }
+      }
+    }
+
+    return baseMembers;
+  }, [household, currentUserId, initialExpense]);
+
+  const [description, setDescription] = useState<string>(
+    initialExpense?.description ?? prefill?.description ?? ''
+  );
+  const [amount, setAmount] = useState<string>(
+    initialExpense
+      ? String(initialExpense.amount)
+      : prefill?.amount !== undefined && Number.isFinite(prefill.amount)
+      ? String(prefill.amount)
+      : ''
+  );
+  const [date, setDate] = useState<string>(
+    normalizeDateInput(initialExpense?.date ?? prefill?.date)
+  );
+  const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(
+    initialExpense?.category_id ?? prefill?.categoryId ?? null
+  );
+  const [splits, setSplits] = useState<Record<number, SplitEntry>>(() =>
+    buildInitialSplits(members, currentUserId, initialExpense)
+  );
+  const [hasCustomSplits, setHasCustomSplits] = useState<boolean>(
+    Boolean(initialExpense?.contributors?.length)
+  );
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [loadingCategories, setLoadingCategories] = useState<boolean>(false);
+  const [categoryPickerOpen, setCategoryPickerOpen] = useState<boolean>(false);
+  const [categorySearch, setCategorySearch] = useState<string>('');
+  const [localCategories, setLocalCategories] = useState<Category[]>(categories);
+  const [showQuickCreate, setShowQuickCreate] = useState<boolean>(false);
+  const [newCatName, setNewCatName] = useState<string>('');
+  const [newCatBudget, setNewCatBudget] = useState<string>('');
+  const [newCatColor, setNewCatColor] = useState<string>('#6366f1');
+  const [newCatIcon, setNewCatIcon] = useState<string>('📦');
+  const [creatingCat, setCreatingCat] = useState<boolean>(false);
+  const [datePickerOpen, setDatePickerOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    setLocalCategories(categories);
+  }, [categories]);
+
+  const handleQuickCreateCategory = async () => {
+    const trimmed = newCatName.trim();
+    if (!trimmed) {
+      Alert.alert('Validation Error', 'Enter a category name.');
+      return;
+    }
+    let parsedBudget: number | null = null;
+    if (newCatBudget.trim()) {
+      const b = Number(newCatBudget);
+      if (!Number.isFinite(b) || b <= 0) {
+        Alert.alert('Invalid Budget', 'Budget must be a positive number.');
+        return;
+      }
+      parsedBudget = Math.round(b * 100) / 100;
+    }
+    setCreatingCat(true);
+    try {
+      const created = await categoriesApi.create({
+        householdId: household.id,
+        name: trimmed,
+        color: newCatColor,
+        icon: newCatIcon.trim() || '📦',
+        budget: parsedBudget,
+      });
+      setLocalCategories((prev) => [...prev, created]);
+      setSelectedCategoryId(created.id);
+      setShowQuickCreate(false);
+      setNewCatName('');
+      setNewCatBudget('');
+      setNewCatIcon('📦');
+      setCategoryPickerOpen(false);
+      onCategoryCreated?.(created);
+    } catch (err) {
+      Alert.alert('Error', extractErrorMessage(err));
+    } finally {
+      setCreatingCat(false);
+    }
+  };
+
+  const selectedDateObject = useMemo(() => parseIsoDateToLocal(date), [date]);
+
+  const handleDateChange = (
+    event: DateTimePickerEvent,
+    pickedDate?: Date
+  ) => {
+    if (Platform.OS === 'android') {
+      setDatePickerOpen(false);
+    }
+    if (event.type === 'dismissed' || !pickedDate) {
+      return;
+    }
+    setDate(formatDateToIso(pickedDate));
+    setErrorMessage(null);
+  };
+
+  const selectedCategory = useMemo(
+    () => localCategories.find((c) => c.id === selectedCategoryId) ?? null,
+    [localCategories, selectedCategoryId]
+  );
+
+  const filteredCategories = useMemo(() => {
+    const q = categorySearch.trim().toLowerCase();
+    if (!q) {
+      return localCategories;
+    }
+    return localCategories.filter((c) => c.name.toLowerCase().includes(q));
+  }, [localCategories, categorySearch]);
+
+  useEffect(() => {
+    if (categories.length === 0 && onEnsureCategoriesLoaded) {
+      setLoadingCategories(true);
+      void onEnsureCategoriesLoaded().finally(() => setLoadingCategories(false));
+    }
+    if (onEnsureMembersLoaded) {
+      void onEnsureMembersLoaded();
+    }
+    // Run on mount / household change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [household.id]);
+
+  useEffect(() => {
+    setSplits((prev) => {
+      const next: Record<number, SplitEntry> = { ...prev };
+      let changed = false;
+      for (const member of members) {
+        if (!next[member.id]) {
+          next[member.id] = {
+            selected: member.id === currentUserId,
+            amount: '',
+          };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [members, currentUserId]);
+
+  const handleAmountChange = (value: string) => {
+    setAmount(value);
+    setErrorMessage(null);
+
+    if (!hasCustomSplits) {
+      const selectedIds = members
+        .filter((m) => splits[m.id]?.selected)
+        .map((m) => m.id);
+      if (selectedIds.length === 1) {
+        const singleId = selectedIds[0];
+        setSplits((prev) => ({
+          ...prev,
+          [singleId]: {
+            ...prev[singleId],
+            amount: value,
+          },
+        }));
+      }
+    }
+  };
+
+  const handleToggleMember = (memberId: number) => {
+    setErrorMessage(null);
+    setSplits((prev) => {
+      const current = prev[memberId] ?? { selected: false, amount: '' };
+      return {
+        ...prev,
+        [memberId]: {
+          selected: !current.selected,
+          amount: !current.selected ? current.amount : '',
+        },
+      };
+    });
+  };
+
+  const handleMemberAmountChange = (memberId: number, value: string) => {
+    setErrorMessage(null);
+    setHasCustomSplits(true);
+    setSplits((prev) => ({
+      ...prev,
+      [memberId]: {
+        selected: true,
+        amount: value,
+      },
+    }));
+  };
+
+  const handleSplitEqually = () => {
+    setErrorMessage(null);
+    const parsedAmount = Number(amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setErrorMessage('Enter a valid positive total amount before splitting.');
+      return;
+    }
+
+    const currentlySelected = members
+      .filter((m) => splits[m.id]?.selected)
+      .map((m) => m.id);
+    const targetIds =
+      currentlySelected.length > 0
+        ? currentlySelected
+        : members.map((m) => m.id);
+
+    if (targetIds.length === 0) {
+      return;
+    }
+
+    const totalCents = Math.round(parsedAmount * 100);
+    const count = targetIds.length;
+    const baseCents = Math.floor(totalCents / count);
+    const remainder = totalCents - baseCents * count;
+
+    const targetSet = new Set(targetIds);
+    const updated: Record<number, SplitEntry> = {};
+    let targetIndex = 0;
+
+    for (const member of members) {
+      if (targetSet.has(member.id)) {
+        const shareCents = baseCents + (targetIndex < remainder ? 1 : 0);
+        targetIndex += 1;
+        updated[member.id] = {
+          selected: true,
+          amount: (shareCents / 100).toFixed(2),
+        };
+      } else {
+        updated[member.id] = {
+          selected: false,
+          amount: '',
+        };
+      }
+    }
+
+    setHasCustomSplits(true);
+    setSplits(updated);
+  };
+
+  const selectedCount = members.filter((m) => splits[m.id]?.selected).length;
+  const allocatedTotal = members.reduce((sum, member) => {
+    const entry = splits[member.id];
+    if (!entry?.selected) {
+      return sum;
+    }
+    const parsed = Number(entry.amount);
+    return Number.isFinite(parsed) && parsed > 0 ? sum + parsed : sum;
+  }, 0);
+
+  const handleSubmit = async () => {
+    if (submitting) {
+      return;
+    }
+
+    const trimmedDescription = description.trim();
+    if (!trimmedDescription) {
+      setErrorMessage('Description is required.');
+      return;
+    }
+
+    const parsedAmount = Number(amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setErrorMessage('Amount must be a positive number.');
+      return;
+    }
+
+    const trimmedDate = date.trim();
+    if (!isValidDateString(trimmedDate)) {
+      setErrorMessage('Date must be a valid date in YYYY-MM-DD format.');
+      return;
+    }
+
+    const selectedMembers = members.filter((m) => splits[m.id]?.selected);
+    const payload: ExpensePayload = {
+      householdId: household.id,
+      amount: Number(parsedAmount.toFixed(2)),
+      description: trimmedDescription,
+      date: trimmedDate,
+      categoryId: selectedCategoryId,
+    };
+
+    if (enableContributors) {
+      if (selectedMembers.length === 0) {
+        setErrorMessage('Select at least one contributor.');
+        return;
+      }
+
+      const contributors: { user_id: number; amount: number }[] = [];
+      for (const member of selectedMembers) {
+        const raw = splits[member.id]?.amount.trim() ?? '';
+        if (!raw && selectedMembers.length === 1) {
+          contributors.push({
+            user_id: member.id,
+            amount: Number(parsedAmount.toFixed(2)),
+          });
+          continue;
+        }
+
+        const memberAmount = Number(raw);
+        if (!Number.isFinite(memberAmount) || memberAmount <= 0) {
+          setErrorMessage(
+            `Enter a valid positive contribution for ${member.name || 'selected contributor'}.`
+          );
+          return;
+        }
+        contributors.push({
+          user_id: member.id,
+          amount: Number(memberAmount.toFixed(2)),
+        });
+      }
+
+      const contributorSum = contributors.reduce((sum, c) => sum + c.amount, 0);
+      if (Math.abs(contributorSum - parsedAmount) > 0.01) {
+        setErrorMessage(
+          `Contributor splits (₹${contributorSum.toFixed(2)}) must equal total amount (₹${parsedAmount.toFixed(2)}).`
+        );
+        return;
+      }
+
+      payload.contributors = contributors;
+    }
+
+    setErrorMessage(null);
+    setSubmitting(true);
+
+    try {
+      if (isEditing && initialExpense) {
+        await expensesApi.update(initialExpense.id, payload);
+      } else {
+        await expensesApi.create(payload);
+      }
+
+      const notification = formatExpenseNotification(
+        trimmedDescription,
+        parsedAmount
+      );
+      notifyExpenseUpdate(notification.title, notification.message);
+      onSaved();
+    } catch (error) {
+      if (!isEditing && isNetworkError(error)) {
+        await queueOfflineExpense(payload);
+        Alert.alert(
+          'Saved Offline',
+          'No network connection detected. Your expense has been queued and will sync when you are back online.'
+        );
+        onSaved();
+      } else {
+        setErrorMessage(extractErrorMessage(error));
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['bottom', 'left', 'right']}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          style={styles.container}
+          contentContainerStyle={styles.contentContainer}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.header}>
+            <Text style={styles.title}>
+              {isEditing ? 'Edit Expense' : 'Add Expense'}
+            </Text>
+            <Text style={styles.subtitle}>{household.name}</Text>
+          </View>
+
+          {!isEditing && prefill?.sourceNote ? (
+            <View style={styles.autoBanner} accessibilityRole="text">
+              <Text style={styles.autoBannerText}>
+                ⚡ {prefill.sourceNote}
+              </Text>
+            </View>
+          ) : null}
+
+          {errorMessage ? (
+            <View style={styles.errorBanner} accessibilityRole="alert">
+              <Text style={styles.errorText}>{errorMessage}</Text>
+            </View>
+          ) : null}
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Description</Text>
+            <TextInput
+              style={styles.input}
+              value={description}
+              onChangeText={(value) => {
+                setDescription(value);
+                setErrorMessage(null);
+              }}
+              placeholder="e.g. Grocery run"
+              placeholderTextColor="#94a3b8"
+              accessibilityLabel="Expense description"
+            />
+          </View>
+
+          <View style={styles.rowFields}>
+            <View style={[styles.fieldGroup, styles.halfField]}>
+              <Text style={styles.label}>Amount (₹)</Text>
+              <TextInput
+                style={styles.input}
+                value={amount}
+                onChangeText={handleAmountChange}
+                placeholder="0.00"
+                placeholderTextColor="#94a3b8"
+                keyboardType="decimal-pad"
+                accessibilityLabel="Expense amount"
+              />
+            </View>
+
+            <View style={[styles.fieldGroup, styles.halfField]}>
+              <Text style={styles.label}>Date</Text>
+              <TouchableOpacity
+                style={styles.dateTrigger}
+                onPress={() => setDatePickerOpen(true)}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Select expense date"
+              >
+                <Text style={styles.dateTriggerText}>
+                  {formatDisplayDate(date)}
+                </Text>
+                <Text style={styles.dropdownChevron}>▾</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {datePickerOpen && Platform.OS === 'android' ? (
+            <DateTimePicker
+              value={selectedDateObject}
+              mode="date"
+              display="calendar"
+              onChange={handleDateChange}
+            />
+          ) : null}
+
+          {Platform.OS === 'ios' ? (
+            <Modal
+              visible={datePickerOpen}
+              transparent
+              animationType="fade"
+              onRequestClose={() => setDatePickerOpen(false)}
+            >
+              <View style={styles.modalBackdrop}>
+                <TouchableOpacity
+                  style={styles.modalDismissArea}
+                  activeOpacity={1}
+                  onPress={() => setDatePickerOpen(false)}
+                />
+                <View style={styles.modalSheet}>
+                  <View style={styles.modalHeader}>
+                    <Text style={styles.modalTitle}>Select Date</Text>
+                    <TouchableOpacity
+                      onPress={() => setDatePickerOpen(false)}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <Text style={styles.modalCloseText}>Done</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <DateTimePicker
+                    value={selectedDateObject}
+                    mode="date"
+                    display="spinner"
+                    onChange={handleDateChange}
+                  />
+                </View>
+              </View>
+            </Modal>
+          ) : null}
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Category</Text>
+            <TouchableOpacity
+              style={styles.dropdownTrigger}
+              onPress={() => {
+                setCategorySearch('');
+                setCategoryPickerOpen(true);
+              }}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Select expense category"
+            >
+              <View style={styles.dropdownTriggerContent}>
+                {selectedCategory ? (
+                  <>
+                    <View
+                      style={[
+                        styles.categoryDot,
+                        { backgroundColor: selectedCategory.color || '#64748b' },
+                      ]}
+                    />
+                    <Text style={styles.dropdownTriggerText}>
+                      {selectedCategory.icon ? `${selectedCategory.icon}  ` : ''}
+                      {selectedCategory.name}
+                    </Text>
+                  </>
+                ) : (
+                  <Text style={styles.dropdownPlaceholder}>
+                    {loadingCategories && categories.length === 0
+                      ? 'Loading categories...'
+                      : 'Uncategorized (tap to select)'}
+                  </Text>
+                )}
+              </View>
+              <Text style={styles.dropdownChevron}>▾</Text>
+            </TouchableOpacity>
+
+            <Modal
+              visible={categoryPickerOpen}
+              transparent
+              animationType="fade"
+              onRequestClose={() => setCategoryPickerOpen(false)}
+            >
+              <View style={styles.modalBackdrop}>
+                <TouchableOpacity
+                  style={styles.modalDismissArea}
+                  activeOpacity={1}
+                  onPress={() => setCategoryPickerOpen(false)}
+                />
+                <KeyboardAvoidingView
+                  behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                  style={styles.modalSheet}
+                >
+                  <View style={styles.modalHeader}>
+                    <Text style={styles.modalTitle}>Select Category</Text>
+                    <View style={styles.modalHeaderActions}>
+                      <TouchableOpacity
+                        onPress={() => setShowQuickCreate((prev) => !prev)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Text style={styles.modalNewText}>
+                          {showQuickCreate ? 'Back' : '+ New'}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => {
+                          setShowQuickCreate(false);
+                          setCategoryPickerOpen(false);
+                        }}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Text style={styles.modalCloseText}>Close</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  {showQuickCreate ? (
+                    <View style={styles.quickCreateBox}>
+                      <TextInput
+                        style={styles.modalSearchInput}
+                        value={newCatName}
+                        onChangeText={setNewCatName}
+                        placeholder="Category name (e.g. Pet Care)"
+                        placeholderTextColor="#94a3b8"
+                        autoFocus
+                      />
+                      <TextInput
+                        style={styles.modalSearchInput}
+                        value={newCatBudget}
+                        onChangeText={setNewCatBudget}
+                        placeholder="Monthly budget ₹ (optional)"
+                        placeholderTextColor="#94a3b8"
+                        keyboardType="decimal-pad"
+                      />
+                      <View style={styles.quickSwatchRow}>
+                        {['#6366f1', '#f97316', '#22c55e', '#ef4444', '#3b82f6', '#ec4899'].map(
+                          (hex) => (
+                            <TouchableOpacity
+                              key={hex}
+                              style={[
+                                styles.quickSwatch,
+                                { backgroundColor: hex },
+                                newCatColor === hex && styles.quickSwatchSelected,
+                              ]}
+                              onPress={() => setNewCatColor(hex)}
+                            />
+                          )
+                        )}
+                      </View>
+                      <View style={styles.quickEmojiRow}>
+                        {['🍔', '🚗', '💡', '🎬', '🛍️', '🛒', '💊', '🏠', '✈️', '☕', '🐾', '📦'].map(
+                          (em) => (
+                            <TouchableOpacity
+                              key={em}
+                              style={[
+                                styles.quickEmojiBtn,
+                                newCatIcon === em && styles.quickEmojiBtnSelected,
+                              ]}
+                              onPress={() => setNewCatIcon(em)}
+                            >
+                              <Text style={styles.quickEmojiText}>{em}</Text>
+                            </TouchableOpacity>
+                          )
+                        )}
+                        <TextInput
+                          style={styles.quickEmojiInput}
+                          value={newCatIcon}
+                          onChangeText={setNewCatIcon}
+                          placeholder="😀"
+                          placeholderTextColor="#94a3b8"
+                          maxLength={8}
+                          accessibilityLabel="Custom category emoji"
+                        />
+                      </View>
+                      <TouchableOpacity
+                        style={[
+                          styles.quickCreateBtn,
+                          creatingCat && styles.submitButtonDisabled,
+                        ]}
+                        onPress={() => void handleQuickCreateCategory()}
+                        disabled={creatingCat}
+                      >
+                        {creatingCat ? (
+                          <ActivityIndicator size="small" color="#ffffff" />
+                        ) : (
+                          <Text style={styles.quickCreateBtnText}>
+                            Create & Select
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  ) : (
+                    <>
+                  <TextInput
+                    style={styles.modalSearchInput}
+                    value={categorySearch}
+                    onChangeText={setCategorySearch}
+                    placeholder="Search categories..."
+                    placeholderTextColor="#94a3b8"
+                    autoFocus
+                    clearButtonMode="while-editing"
+                    autoCorrect={false}
+                  />
+
+                  <FlatList
+                    data={[
+                      { id: -1, name: 'Uncategorized', color: '#94a3b8', icon: '📦', isUncategorized: true },
+                      ...filteredCategories.map((c) => ({ ...c, isUncategorized: false })),
+                    ]}
+                    keyExtractor={(item) => String(item.id)}
+                    keyboardShouldPersistTaps="handled"
+                    style={styles.modalList}
+                    ListEmptyComponent={
+                      <Text style={styles.modalEmptyText}>
+                        No matching categories
+                      </Text>
+                    }
+                    renderItem={({ item }) => {
+                      const isSelected = item.isUncategorized
+                        ? selectedCategoryId === null
+                        : selectedCategoryId === item.id;
+                      return (
+                        <TouchableOpacity
+                          style={[
+                            styles.modalOptionRow,
+                            isSelected && styles.modalOptionRowSelected,
+                          ]}
+                          onPress={() => {
+                            setSelectedCategoryId(
+                              item.isUncategorized ? null : item.id
+                            );
+                            setCategoryPickerOpen(false);
+                          }}
+                          activeOpacity={0.75}
+                        >
+                          <View style={styles.modalOptionLeft}>
+                            <View
+                              style={[
+                                styles.categoryDot,
+                                { backgroundColor: item.color || '#64748b' },
+                              ]}
+                            />
+                            <Text style={styles.modalOptionText}>
+                              {item.icon ? `${item.icon}  ` : ''}
+                              {item.name}
+                            </Text>
+                          </View>
+                          {isSelected ? (
+                            <Text style={styles.modalCheckmark}>✓</Text>
+                          ) : null}
+                        </TouchableOpacity>
+                      );
+                    }}
+                  />
+                    </>
+                  )}
+                </KeyboardAvoidingView>
+              </View>
+            </Modal>
+          </View>
+
+          {enableContributors ? (
+          <View style={styles.splitSection}>
+            <View style={styles.splitHeader}>
+              <View>
+                <Text style={styles.label}>Contributors Split</Text>
+                <Text style={styles.splitSummary}>
+                  {selectedCount} selected • Allocated ₹
+                  {allocatedTotal.toFixed(2)}
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={styles.splitEquallyButton}
+                onPress={handleSplitEqually}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Split Equally"
+              >
+                <Text style={styles.splitEquallyText}>Split Equally</Text>
+              </TouchableOpacity>
+            </View>
+
+            {members.map((member) => {
+              const entry = splits[member.id] ?? {
+                selected: false,
+                amount: '',
+              };
+              const displayName =
+                member.id === currentUserId
+                  ? `${member.name || 'You'} (You)`
+                  : member.name || member.email || `Member #${member.id}`;
+
+              return (
+                <View key={member.id} style={styles.memberRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.memberChip,
+                      entry.selected && styles.memberChipSelected,
+                    ]}
+                    onPress={() => handleToggleMember(member.id)}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: entry.selected }}
+                  >
+                    <View
+                      style={[
+                        styles.checkbox,
+                        entry.selected && styles.checkboxSelected,
+                      ]}
+                    >
+                      {entry.selected ? (
+                        <Text style={styles.checkmark}>✓</Text>
+                      ) : null}
+                    </View>
+                    <Text
+                      style={[
+                        styles.memberName,
+                        entry.selected && styles.memberNameSelected,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {displayName}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TextInput
+                    style={[
+                      styles.memberAmountInput,
+                      !entry.selected && styles.memberAmountInputDisabled,
+                    ]}
+                    value={entry.amount}
+                    onChangeText={(value) =>
+                      handleMemberAmountChange(member.id, value)
+                    }
+                    editable={entry.selected}
+                    placeholder="0.00"
+                    placeholderTextColor="#94a3b8"
+                    keyboardType="decimal-pad"
+                    accessibilityLabel={`Contribution for ${displayName}`}
+                  />
+                </View>
+              );
+            })}
+          </View>
+          ) : null}
+
+          <TouchableOpacity
+            style={[
+              styles.submitButton,
+              submitting && styles.submitButtonDisabled,
+            ]}
+            onPress={() => void handleSubmit()}
+            disabled={submitting}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={isEditing ? 'Update Expense' : 'Save Expense'}
+          >
+            {submitting ? (
+              <ActivityIndicator size="small" color="#ffffff" />
+            ) : (
+              <Text style={styles.submitButtonText}>
+                {isEditing ? 'Update Expense' : 'Save Expense'}
+              </Text>
+            )}
+          </TouchableOpacity>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+};
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#f8fafc',
+  },
+  flex: {
+    flex: 1,
+  },
+  container: {
+    flex: 1,
+  },
+  contentContainer: {
+    padding: 16,
+    paddingBottom: 36,
+  },
+  header: {
+    marginBottom: 16,
+  },
+  title: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  subtitle: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#64748b',
+    marginTop: 2,
+  },
+  autoBanner: {
+    backgroundColor: '#eef2ff',
+    borderWidth: 1,
+    borderColor: '#c7d2fe',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  autoBannerText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#4338ca',
+  },
+  errorBanner: {
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  errorText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#dc2626',
+  },
+  fieldGroup: {
+    marginBottom: 14,
+  },
+  rowFields: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  halfField: {
+    flex: 1,
+  },
+  label: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#334155',
+    marginBottom: 6,
+  },
+  input: {
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 44,
+    fontSize: 15,
+    color: '#0f172a',
+  },
+  dateTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 44,
+  },
+  dateTriggerText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#0f172a',
+  },
+  dropdownTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 46,
+  },
+  dropdownTriggerContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  dropdownTriggerText: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: '#0f172a',
+  },
+  dropdownPlaceholder: {
+    fontSize: 15,
+    color: '#64748b',
+  },
+  dropdownChevron: {
+    fontSize: 16,
+    color: '#64748b',
+    marginLeft: 8,
+  },
+  categoryDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalDismissArea: {
+    flex: 1,
+  },
+  modalSheet: {
+    backgroundColor: '#ffffff',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 28,
+    maxHeight: '70%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  modalCloseText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#4f46e5',
+  },
+  modalSearchInput: {
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 42,
+    fontSize: 15,
+    color: '#0f172a',
+    marginBottom: 10,
+  },
+  modalList: {
+    flexGrow: 0,
+  },
+  modalOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  modalOptionRowSelected: {
+    backgroundColor: '#eef2ff',
+  },
+  modalOptionLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  modalOptionText: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: '#0f172a',
+  },
+  modalCheckmark: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#4f46e5',
+  },
+  modalEmptyText: {
+    textAlign: 'center',
+    color: '#64748b',
+    fontSize: 14,
+    paddingVertical: 20,
+  },
+  splitSection: {
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 20,
+  },
+  splitHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    gap: 10,
+  },
+  splitSummary: {
+    fontSize: 12,
+    color: '#64748b',
+  },
+  splitEquallyButton: {
+    backgroundColor: '#eff6ff',
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  splitEquallyText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#2563eb',
+  },
+  memberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+    gap: 10,
+  },
+  memberChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  memberChipSelected: {
+    backgroundColor: '#eff6ff',
+    borderColor: '#93c5fd',
+  },
+  checkbox: {
+    width: 18,
+    height: 18,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: '#94a3b8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ffffff',
+  },
+  checkboxSelected: {
+    backgroundColor: '#2563eb',
+    borderColor: '#2563eb',
+  },
+  checkmark: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
+  memberName: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#475569',
+  },
+  memberNameSelected: {
+    fontWeight: '600',
+    color: '#0f172a',
+  },
+  memberAmountInput: {
+    width: 96,
+    height: 40,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0f172a',
+    textAlign: 'right',
+  },
+  memberAmountInputDisabled: {
+    backgroundColor: '#f1f5f9',
+    color: '#94a3b8',
+    borderColor: '#e2e8f0',
+  },
+  modalHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  modalNewText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#16a34a',
+  },
+  quickCreateBox: {
+    gap: 10,
+    paddingBottom: 12,
+  },
+  quickSwatchRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginVertical: 2,
+  },
+  quickSwatch: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  quickSwatchSelected: {
+    borderColor: '#0f172a',
+  },
+  quickEmojiRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    alignItems: 'center',
+  },
+  quickEmojiBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    backgroundColor: '#f8fafc',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickEmojiBtnSelected: {
+    borderColor: '#4f46e5',
+    backgroundColor: '#eef2ff',
+  },
+  quickEmojiText: {
+    fontSize: 17,
+  },
+  quickEmojiInput: {
+    width: 52,
+    height: 36,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    backgroundColor: '#ffffff',
+    textAlign: 'center',
+    fontSize: 17,
+    color: '#0f172a',
+  },
+  quickCreateBtn: {
+    backgroundColor: '#4f46e5',
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  quickCreateBtnText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  submitButton: {
+    backgroundColor: '#2563eb',
+    borderRadius: 12,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#1e3a8a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  submitButtonDisabled: {
+    opacity: 0.7,
+  },
+  submitButtonText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
+});

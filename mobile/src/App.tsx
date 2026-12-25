@@ -1,0 +1,371 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { AppNavigator } from './navigation/AppNavigator';
+import {
+  authApi,
+  cacheCategories,
+  categoriesApi,
+  clearStoredToken,
+  getCachedCategories,
+  getStoredToken,
+  setStoredToken,
+} from './services/api';
+import { initializeNotifications } from './services/notifications';
+import type { Category, Household, User } from './types';
+
+function isUnauthorizedError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return false;
+  }
+  const maybeResponse = (error as { response?: { status?: number } }).response;
+  return maybeResponse?.status === 401;
+}
+
+/**
+ * Root application component managing session restoration, multi-household state,
+ * lazy-loaded members/categories, offline caching, and push notifications.
+ */
+export default function App(): React.JSX.Element {
+  const [user, setUser] = useState<User | null>(null);
+  const [households, setHouseholds] = useState<Household[]>([]);
+  const [activeHouseholdId, setActiveHouseholdId] = useState<number | null>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+
+  const membersLoadedRef = useRef(false);
+  const categoriesLoadedForRef = useRef<number | null>(null);
+
+  const resetSessionState = useCallback(() => {
+    membersLoadedRef.current = false;
+    categoriesLoadedForRef.current = null;
+    setUser(null);
+    setHouseholds([]);
+    setActiveHouseholdId(null);
+    setCategories([]);
+    setSessionError(null);
+  }, []);
+
+  const applyHouseholds = useCallback((list: Household[]) => {
+    setHouseholds(list);
+    setActiveHouseholdId((prev) => {
+      if (prev !== null && list.some((h) => h.id === prev)) {
+        return prev;
+      }
+      return list[0]?.id ?? null;
+    });
+  }, []);
+
+  const loadCategoriesWithCache = useCallback(
+    async (householdId?: number | null): Promise<boolean> => {
+      try {
+        const fetchedCategories = await categoriesApi.list(householdId);
+        setCategories(fetchedCategories);
+        try {
+          await cacheCategories(fetchedCategories);
+        } catch {
+          // Ignore AsyncStorage write failures so UI still receives fetched data
+        }
+        return true;
+      } catch (error) {
+        if (isUnauthorizedError(error)) {
+          throw error;
+        }
+        const cached = await getCachedCategories();
+        if (cached.length > 0) {
+          setCategories(cached);
+        }
+        return false;
+      }
+    },
+    []
+  );
+
+  const loadSession = useCallback(async () => {
+    setLoading(true);
+    setSessionError(null);
+    try {
+      const token = await getStoredToken();
+      if (!token) {
+        resetSessionState();
+        return;
+      }
+
+      // Single boot call for user/households, then preload categories so Add Expense is instant
+      const meData = await authApi.getMe();
+      const nextHouseholds = meData.households ?? [];
+      const nextHouseholdId = nextHouseholds[0]?.id ?? null;
+      membersLoadedRef.current = false;
+      categoriesLoadedForRef.current = null;
+      setUser(meData.user);
+      applyHouseholds(nextHouseholds);
+
+      if (nextHouseholdId !== null) {
+        try {
+          const ok = await loadCategoriesWithCache(nextHouseholdId);
+          if (ok) {
+            categoriesLoadedForRef.current = nextHouseholdId;
+          }
+        } catch (catError) {
+          if (isUnauthorizedError(catError)) {
+            throw catError;
+          }
+        }
+      } else {
+        setCategories([]);
+      }
+    } catch (error) {
+      if (isUnauthorizedError(error)) {
+        await clearStoredToken();
+        resetSessionState();
+      } else {
+        setSessionError(
+          'Temporarily unable to reach the server. Your session is still saved — please retry.'
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [applyHouseholds, resetSessionState]);
+
+  useEffect(() => {
+    void initializeNotifications();
+    void loadSession();
+  }, [loadSession]);
+
+  const handleTokenReceived = useCallback(
+    async (token: string) => {
+      await setStoredToken(token);
+      await loadSession();
+    },
+    [loadSession]
+  );
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await authApi.logout();
+    } catch {
+      // Ignore network/server logout errors and clear local session anyway
+    }
+    await clearStoredToken();
+    resetSessionState();
+  }, [resetSessionState]);
+
+  const refreshHouseholds = useCallback(async () => {
+    try {
+      const list = await authApi.getHouseholds();
+      membersLoadedRef.current = true;
+      applyHouseholds(list);
+    } catch (error) {
+      if (isUnauthorizedError(error)) {
+        await clearStoredToken();
+        resetSessionState();
+      }
+    }
+  }, [applyHouseholds, resetSessionState]);
+
+  const ensureMembersLoaded = useCallback(async () => {
+    if (membersLoadedRef.current || households.length === 0) {
+      return;
+    }
+    await refreshHouseholds();
+  }, [households.length, refreshHouseholds]);
+
+  const ensureCategoriesLoaded = useCallback(async () => {
+    const targetId = activeHouseholdId;
+    if (targetId !== null && categoriesLoadedForRef.current === targetId) {
+      return;
+    }
+    try {
+      const ok = await loadCategoriesWithCache(targetId);
+      if (ok) {
+        categoriesLoadedForRef.current = targetId;
+      }
+    } catch (error) {
+      if (isUnauthorizedError(error)) {
+        await clearStoredToken();
+        resetSessionState();
+      }
+    }
+  }, [activeHouseholdId, loadCategoriesWithCache, resetSessionState]);
+
+  const handleSelectHousehold = useCallback(
+    (id: number) => {
+      setActiveHouseholdId(id);
+      categoriesLoadedForRef.current = null;
+      void loadCategoriesWithCache(id).then((ok) => {
+        if (ok) {
+          categoriesLoadedForRef.current = id;
+        }
+      });
+    },
+    [loadCategoriesWithCache]
+  );
+
+  const handleHouseholdReady = useCallback(
+    async (selected: Household) => {
+      membersLoadedRef.current = Boolean(
+        selected.members && selected.members.length > 0
+      );
+      categoriesLoadedForRef.current = null;
+      setHouseholds((prev) =>
+        prev.some((h) => h.id === selected.id) ? prev : [...prev, selected]
+      );
+      setActiveHouseholdId(selected.id);
+      const ok = await loadCategoriesWithCache(selected.id);
+      if (ok) {
+        categoriesLoadedForRef.current = selected.id;
+      }
+    },
+    [loadCategoriesWithCache]
+  );
+
+  const handleRefreshCategories = useCallback(async () => {
+    try {
+      const ok = await loadCategoriesWithCache(activeHouseholdId);
+      if (ok) {
+        categoriesLoadedForRef.current = activeHouseholdId;
+      }
+    } catch (error) {
+      if (isUnauthorizedError(error)) {
+        await clearStoredToken();
+        resetSessionState();
+      }
+    }
+  }, [activeHouseholdId, loadCategoriesWithCache, resetSessionState]);
+
+  if (loading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#4f46e5" />
+      </View>
+    );
+  }
+
+  if (sessionError && !user) {
+    return (
+      <SafeAreaProvider>
+        <StatusBar barStyle="dark-content" />
+        <View style={styles.errorContainer}>
+          <View style={styles.errorCard}>
+            <Text style={styles.errorTitle}>Connection Issue</Text>
+            <Text style={styles.errorMessage}>{sessionError}</Text>
+            <View style={styles.errorActions}>
+              <TouchableOpacity
+                style={styles.retryBtn}
+                onPress={() => void loadSession()}
+              >
+                <Text style={styles.retryBtnText}>Retry</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.logoutBtn}
+                onPress={() => void handleLogout()}
+              >
+                <Text style={styles.logoutBtnText}>Log out</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </SafeAreaProvider>
+    );
+  }
+
+  const activeHousehold =
+    households.find((h) => h.id === activeHouseholdId) ?? households[0] ?? null;
+
+  return (
+    <SafeAreaProvider>
+      <StatusBar barStyle="dark-content" />
+      <AppNavigator
+        user={user}
+        households={households}
+        activeHouseholdId={activeHousehold?.id ?? null}
+        household={activeHousehold}
+        categories={categories}
+        onTokenReceived={handleTokenReceived}
+        onLogout={handleLogout}
+        onHouseholdReady={handleHouseholdReady}
+        onSelectHousehold={handleSelectHousehold}
+        onRefreshHouseholds={refreshHouseholds}
+        onRefreshCategories={handleRefreshCategories}
+        onEnsureMembersLoaded={ensureMembersLoaded}
+        onEnsureCategoriesLoaded={ensureCategoriesLoaded}
+      />
+    </SafeAreaProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  loadingContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#f8fafc',
+  },
+  errorContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+    backgroundColor: '#f8fafc',
+  },
+  errorCard: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 24,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    alignItems: 'center',
+  },
+  errorTitle: {
+    fontSize: 19,
+    fontWeight: '700',
+    color: '#0f172a',
+    marginBottom: 8,
+  },
+  errorMessage: {
+    fontSize: 14,
+    color: '#64748b',
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  errorActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  retryBtn: {
+    backgroundColor: '#4f46e5',
+    borderRadius: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+  },
+  retryBtnText: {
+    color: '#ffffff',
+    fontWeight: '600',
+    fontSize: 14,
+  },
+  logoutBtn: {
+    backgroundColor: '#f1f5f9',
+    borderRadius: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  logoutBtnText: {
+    color: '#0f172a',
+    fontWeight: '600',
+    fontSize: 14,
+  },
+});

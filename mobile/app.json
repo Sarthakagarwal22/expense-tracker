@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "Expense Tracker",
+    "slug": "expense-tracker",
+    "version": "1.0.0",
+    "scheme": "expensetracker",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "platforms": ["ios", "android"],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.expensetracker.household"
+    },
+    "android": {
+      "package": "com.expensetracker.household"
+    },
+    "plugins": [
+      "expo-web-browser",
+      "expo-notifications",
+      "./plugins/withBankNotificationListener"
+    ]
+  }
+}

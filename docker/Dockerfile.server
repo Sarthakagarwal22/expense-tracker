@@ -1,0 +1,17 @@
+FROM node:20-alpine
+
+WORKDIR /app
+
+COPY server/package*.json ./
+RUN npm install --omit=dev
+
+COPY server/ ./
+RUN chown -R node:node /app
+
+ENV NODE_ENV=production
+
+EXPOSE 5000
+
+USER node
+
+CMD ["node", "server.js"]

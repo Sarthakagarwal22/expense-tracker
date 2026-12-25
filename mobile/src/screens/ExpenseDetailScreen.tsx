@@ -1,0 +1,1036 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import axios from 'axios';
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { expensesApi } from '../services/api';
+import type {
+  Expense,
+  ExpenseContributor,
+  Household,
+  HouseholdMember,
+} from '../types';
+
+export interface ExpenseDetailScreenProps {
+  expenseId: number;
+  household: Household | null;
+  onEdit: (expense: Expense) => void;
+  onDeleted: () => void;
+  refreshKey?: number;
+}
+
+const ICON_FALLBACK_MAP: Record<string, string> = {
+  utensils: '🍽️',
+  food: '🍽️',
+  groceries: '🛒',
+  'shopping-cart': '🛒',
+  shopping: '🛍️',
+  car: '🚗',
+  transport: '🚌',
+  home: '🏠',
+  housing: '🏠',
+  utilities: '💡',
+  bolt: '⚡',
+  entertainment: '🎬',
+  film: '🎬',
+  health: '🏥',
+  heart: '❤️',
+  travel: '✈️',
+  plane: '✈️',
+  coffee: '☕',
+  tag: '🏷️',
+};
+
+function getCategoryBadgeIcon(
+  icon?: string | null,
+  categoryName?: string | null
+): string {
+  const trimmedIcon = icon?.trim();
+  if (trimmedIcon) {
+    const mapped = ICON_FALLBACK_MAP[trimmedIcon.toLowerCase()];
+    if (mapped) {
+      return mapped;
+    }
+    if (/[^\u0000-\u007F]/.test(trimmedIcon) || trimmedIcon.length <= 2) {
+      return trimmedIcon;
+    }
+  }
+
+  const label = categoryName?.trim() || trimmedIcon || 'Expense';
+  return label.charAt(0).toUpperCase();
+}
+
+function formatCurrency(value: number): string {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    return '₹0.00';
+  }
+  return `₹${numeric.toFixed(2)}`;
+}
+
+function formatExpenseDate(dateValue: string): string {
+  if (!dateValue) {
+    return 'Unknown date';
+  }
+
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue.trim());
+  const parsed = dateOnlyMatch
+    ? new Date(
+        Number(dateOnlyMatch[1]),
+        Number(dateOnlyMatch[2]) - 1,
+        Number(dateOnlyMatch[3])
+      )
+    : new Date(dateValue);
+
+  if (Number.isNaN(parsed.getTime())) {
+    return dateValue;
+  }
+
+  return parsed.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+function extractErrorMessage(error: unknown, fallback: string): string {
+  if (axios.isAxiosError(error)) {
+    const data = error.response?.data as
+      | { error?: string; message?: string }
+      | undefined;
+    if (data?.error) {
+      return data.error;
+    }
+    if (data?.message) {
+      return data.message;
+    }
+    if (error.message) {
+      return error.message;
+    }
+  }
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
+}
+
+function resolveContributorInfo(
+  contributor: ExpenseContributor,
+  members: HouseholdMember[]
+): { name: string; email: string } {
+  const matchedMember = members.find((m) => m.id === contributor.user_id);
+  const name =
+    contributor.name?.trim() ||
+    matchedMember?.name?.trim() ||
+    `Member #${contributor.user_id}`;
+  const email =
+    contributor.email?.trim() ||
+    matchedMember?.email?.trim() ||
+    'No email available';
+  return { name, email };
+}
+
+export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
+  expenseId,
+  household,
+  onEdit,
+  onDeleted,
+  refreshKey = 0,
+}) => {
+  const [expense, setExpense] = useState<Expense | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [removingUserId, setRemovingUserId] = useState<number | null>(null);
+  const [selectedMemberId, setSelectedMemberId] = useState<number | null>(null);
+  const [contributorAmount, setContributorAmount] = useState<string>('');
+  const [addingContributor, setAddingContributor] = useState<boolean>(false);
+  const [deleting, setDeleting] = useState<boolean>(false);
+
+  const isMountedRef = useRef(true);
+  const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const loadExpense = useCallback(
+    async (isRefresh = false) => {
+      const requestId = ++requestIdRef.current;
+
+      if (isMountedRef.current) {
+        if (isRefresh) {
+          setRefreshing(true);
+        } else {
+          setLoading(true);
+        }
+        setLoadError(null);
+      }
+
+      try {
+        const fetched = await expensesApi.getById(expenseId);
+        if (!isMountedRef.current || requestId !== requestIdRef.current) {
+          return;
+        }
+        setExpense(fetched);
+      } catch (error) {
+        if (!isMountedRef.current || requestId !== requestIdRef.current) {
+          return;
+        }
+        setLoadError(extractErrorMessage(error, 'Failed to load expense details.'));
+      } finally {
+        if (isMountedRef.current && requestId === requestIdRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [expenseId]
+  );
+
+  useEffect(() => {
+    void loadExpense(false);
+  }, [loadExpense]);
+
+  const didMountRefreshRef = useRef(false);
+  useEffect(() => {
+    if (!didMountRefreshRef.current) {
+      didMountRefreshRef.current = true;
+      return;
+    }
+    void loadExpense(true);
+  }, [refreshKey, loadExpense]);
+
+  const householdMembers = useMemo(
+    () => household?.members ?? [],
+    [household?.members]
+  );
+
+  const contributors = useMemo(
+    () => expense?.contributors ?? [],
+    [expense?.contributors]
+  );
+
+  const availableMembers = useMemo(() => {
+    const existingIds = new Set(contributors.map((c) => c.user_id));
+    return householdMembers.filter((member) => !existingIds.has(member.id));
+  }, [contributors, householdMembers]);
+
+  useEffect(() => {
+    if (availableMembers.length === 0) {
+      setSelectedMemberId(null);
+      return;
+    }
+
+    if (
+      selectedMemberId === null ||
+      !availableMembers.some((member) => member.id === selectedMemberId)
+    ) {
+      setSelectedMemberId(availableMembers[0].id);
+    }
+  }, [availableMembers, selectedMemberId]);
+
+  const contributorsTotal = useMemo(
+    () =>
+      contributors.reduce((sum, item) => {
+        const numeric = Number(item.amount);
+        return sum + (Number.isFinite(numeric) ? numeric : 0);
+      }, 0),
+    [contributors]
+  );
+
+  const handleRemoveContributor = async (userId: number) => {
+    if (removingUserId !== null || deleting) {
+      return;
+    }
+
+    setActionError(null);
+    setRemovingUserId(userId);
+
+    try {
+      const updated = await expensesApi.removeContributor(expenseId, userId);
+      if (isMountedRef.current) {
+        setExpense(updated);
+      }
+    } catch (error) {
+      if (isMountedRef.current) {
+        setActionError(
+          extractErrorMessage(error, 'Failed to remove contributor.')
+        );
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setRemovingUserId(null);
+      }
+    }
+  };
+
+  const handleAddContributor = async () => {
+    if (addingContributor || deleting) {
+      return;
+    }
+
+    if (selectedMemberId === null) {
+      setActionError('Please select a household member to add.');
+      return;
+    }
+
+    const parsedAmount = Number(contributorAmount.trim());
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setActionError('Please enter a valid contribution amount greater than 0.');
+      return;
+    }
+
+    setActionError(null);
+    setAddingContributor(true);
+
+    try {
+      const updated = await expensesApi.addContributor(
+        expenseId,
+        selectedMemberId,
+        parsedAmount
+      );
+      if (isMountedRef.current) {
+        setExpense(updated);
+        setContributorAmount('');
+      }
+    } catch (error) {
+      if (isMountedRef.current) {
+        setActionError(
+          extractErrorMessage(error, 'Failed to add contributor.')
+        );
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setAddingContributor(false);
+      }
+    }
+  };
+
+  const confirmDeleteExpense = async () => {
+    if (deleting) {
+      return;
+    }
+
+    setActionError(null);
+    setDeleting(true);
+
+    try {
+      await expensesApi.remove(expenseId);
+      if (isMountedRef.current) {
+        onDeleted();
+      }
+    } catch (error) {
+      if (isMountedRef.current) {
+        setDeleting(false);
+        const message = extractErrorMessage(error, 'Failed to delete expense.');
+        setActionError(message);
+        Alert.alert('Delete Failed', message);
+      }
+    }
+  };
+
+  const handleDeletePress = () => {
+    if (!expense || deleting) {
+      return;
+    }
+
+    Alert.alert(
+      'Delete Expense',
+      'Are you sure you want to delete this expense? This action cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            void confirmDeleteExpense();
+          },
+        },
+      ]
+    );
+  };
+
+  if (loading && !expense) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={['bottom', 'left', 'right']}>
+        <View style={styles.centerContainer}>
+          <ActivityIndicator size="large" color="#2563eb" />
+          <Text style={styles.loadingText}>Loading expense...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (loadError && !expense) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={['bottom', 'left', 'right']}>
+        <View style={styles.centerContainer}>
+          <View style={styles.errorStateCard}>
+            <Text style={styles.errorStateTitle}>Unable to load expense</Text>
+            <Text style={styles.errorStateMessage}>{loadError}</Text>
+            <TouchableOpacity
+              style={styles.retryButton}
+              onPress={() => void loadExpense(false)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.retryButtonText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!expense) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={['bottom', 'left', 'right']}>
+        <View style={styles.centerContainer}>
+          <Text style={styles.loadingText}>Expense not found.</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const categoryColor = expense.category_color || '#64748b';
+  const categoryName = expense.category_name || 'Uncategorized';
+  const categoryIcon = getCategoryBadgeIcon(
+    expense.category_icon,
+    expense.category_name
+  );
+  const formattedDate = formatExpenseDate(expense.date);
+  const creatorName = expense.created_by_name?.trim() || 'Unknown';
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['bottom', 'left', 'right']}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void loadExpense(true)}
+              tintColor="#2563eb"
+            />
+          }
+        >
+          <View style={styles.heroCard}>
+            <View
+              style={[
+                styles.categoryBadge,
+                {
+                  backgroundColor: `${categoryColor}18`,
+                  borderColor: `${categoryColor}40`,
+                },
+              ]}
+            >
+              <Text style={[styles.categoryBadgeIcon, { color: categoryColor }]}>
+                {categoryIcon}
+              </Text>
+              <Text style={[styles.categoryBadgeText, { color: categoryColor }]}>
+                {categoryName}
+              </Text>
+            </View>
+
+            <Text style={styles.heroAmount}>{formatCurrency(expense.amount)}</Text>
+
+            <Text style={styles.description}>{expense.description}</Text>
+
+            <View style={styles.metaDivider} />
+
+            <View style={styles.metaRow}>
+              <View style={styles.metaItem}>
+                <Text style={styles.metaLabel}>Date</Text>
+                <Text style={styles.metaValue}>{formattedDate}</Text>
+              </View>
+              <View style={styles.metaItem}>
+                <Text style={styles.metaLabel}>Created By</Text>
+                <Text style={styles.metaValue}>{creatorName}</Text>
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.actionRow}>
+            <TouchableOpacity
+              style={[styles.editButton, deleting && styles.buttonDisabled]}
+              onPress={() => onEdit(expense)}
+              disabled={deleting}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+            >
+              <Text style={styles.editButtonText}>Edit Expense</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.deleteButton, deleting && styles.buttonDisabled]}
+              onPress={handleDeletePress}
+              disabled={deleting}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+            >
+              {deleting ? (
+                <ActivityIndicator size="small" color="#ffffff" />
+              ) : (
+                <Text style={styles.deleteButtonText}>Delete</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          {actionError ? (
+            <View style={styles.actionErrorBanner}>
+              <Text style={styles.actionErrorText}>{actionError}</Text>
+            </View>
+          ) : null}
+
+          {household?.enable_contributors !== false ? (
+          <>
+          <View style={styles.sectionCard}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>
+                Contributors ({contributors.length})
+              </Text>
+              <Text style={styles.sectionSubtitle}>
+                Total: {formatCurrency(contributorsTotal)}
+              </Text>
+            </View>
+
+            {contributors.length === 0 ? (
+              <Text style={styles.emptyContributorsText}>
+                No contributors assigned to this expense yet.
+              </Text>
+            ) : (
+              contributors.map((contributor, index) => {
+                const { name, email } = resolveContributorInfo(
+                  contributor,
+                  householdMembers
+                );
+                const isRemoving = removingUserId === contributor.user_id;
+                const isLast = index === contributors.length - 1;
+
+                return (
+                  <View
+                    key={`${contributor.user_id}-${contributor.id ?? index}`}
+                    style={[
+                      styles.contributorRow,
+                      isLast && styles.contributorRowLast,
+                    ]}
+                  >
+                    <View style={styles.contributorAvatar}>
+                      <Text style={styles.contributorAvatarText}>
+                        {name.charAt(0).toUpperCase()}
+                      </Text>
+                    </View>
+
+                    <View style={styles.contributorInfo}>
+                      <Text
+                        style={styles.contributorName}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                      >
+                        {name}
+                      </Text>
+                      <Text
+                        style={styles.contributorEmail}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                      >
+                        {email}
+                      </Text>
+                    </View>
+
+                    <View style={styles.contributorRight}>
+                      <Text style={styles.contributorAmount}>
+                        {formatCurrency(contributor.amount)}
+                      </Text>
+                      <TouchableOpacity
+                        style={[
+                          styles.removeButton,
+                          (isRemoving || removingUserId !== null || deleting) &&
+                            styles.buttonDisabled,
+                        ]}
+                        onPress={() =>
+                          void handleRemoveContributor(contributor.user_id)
+                        }
+                        disabled={
+                          isRemoving || removingUserId !== null || deleting
+                        }
+                        activeOpacity={0.75}
+                        accessibilityRole="button"
+                      >
+                        {isRemoving ? (
+                          <ActivityIndicator size="small" color="#dc2626" />
+                        ) : (
+                          <Text style={styles.removeButtonText}>Remove</Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                );
+              })
+            )}
+          </View>
+
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>Add Contributor</Text>
+
+            {householdMembers.length === 0 ? (
+              <Text style={styles.emptyAddText}>
+                No household members available to add.
+              </Text>
+            ) : availableMembers.length === 0 ? (
+              <Text style={styles.emptyAddText}>
+                All household members are already contributors.
+              </Text>
+            ) : (
+              <>
+                <Text style={styles.inputLabel}>Select Member</Text>
+                <View style={styles.memberChipsContainer}>
+                  {availableMembers.map((member) => {
+                    const isSelected = member.id === selectedMemberId;
+                    return (
+                      <TouchableOpacity
+                        key={member.id}
+                        style={[
+                          styles.memberChip,
+                          isSelected && styles.memberChipSelected,
+                        ]}
+                        onPress={() => setSelectedMemberId(member.id)}
+                        disabled={addingContributor || deleting}
+                        activeOpacity={0.75}
+                        accessibilityRole="button"
+                      >
+                        <Text
+                          style={[
+                            styles.memberChipName,
+                            isSelected && styles.memberChipNameSelected,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {member.name}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <Text style={styles.inputLabel}>Contribution Amount</Text>
+                <View style={styles.addInputRow}>
+                  <View style={styles.amountInputWrapper}>
+                    <Text style={styles.currencyPrefix}>₹</Text>
+                    <TextInput
+                      style={styles.amountInput}
+                      value={contributorAmount}
+                      onChangeText={setContributorAmount}
+                      placeholder="0.00"
+                      placeholderTextColor="#94a3b8"
+                      keyboardType="decimal-pad"
+                      editable={!addingContributor && !deleting}
+                    />
+                  </View>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.addButton,
+                      (addingContributor || deleting) && styles.buttonDisabled,
+                    ]}
+                    onPress={() => void handleAddContributor()}
+                    disabled={addingContributor || deleting}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                  >
+                    {addingContributor ? (
+                      <ActivityIndicator size="small" color="#ffffff" />
+                    ) : (
+                      <Text style={styles.addButtonText}>Add</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+          </View>
+          </>
+          ) : null}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+};
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#f8fafc',
+  },
+  flex: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 16,
+    paddingBottom: 32,
+  },
+  centerContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#64748b',
+  },
+  errorStateCard: {
+    width: '100%',
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    alignItems: 'center',
+  },
+  errorStateTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#991b1b',
+    marginBottom: 6,
+  },
+  errorStateMessage: {
+    fontSize: 14,
+    color: '#dc2626',
+    textAlign: 'center',
+    marginBottom: 16,
+  },
+  retryButton: {
+    backgroundColor: '#2563eb',
+    borderRadius: 10,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+  },
+  retryButtonText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  heroCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    alignItems: 'center',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+    marginBottom: 14,
+  },
+  categoryBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginBottom: 14,
+    gap: 6,
+  },
+  categoryBadgeIcon: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  categoryBadgeText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  heroAmount: {
+    fontSize: 36,
+    fontWeight: '800',
+    color: '#0f172a',
+    letterSpacing: -0.5,
+    marginBottom: 8,
+  },
+  description: {
+    fontSize: 17,
+    fontWeight: '600',
+    color: '#334155',
+    textAlign: 'center',
+    lineHeight: 23,
+  },
+  metaDivider: {
+    height: 1,
+    width: '100%',
+    backgroundColor: '#f1f5f9',
+    marginVertical: 16,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    width: '100%',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  metaItem: {
+    flex: 1,
+    backgroundColor: '#f8fafc',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  metaLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#64748b',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 3,
+  },
+  metaValue: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0f172a',
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 14,
+  },
+  editButton: {
+    flex: 1,
+    backgroundColor: '#2563eb',
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editButtonText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  deleteButton: {
+    backgroundColor: '#dc2626',
+    borderRadius: 12,
+    paddingHorizontal: 22,
+    paddingVertical: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 96,
+  },
+  deleteButtonText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  buttonDisabled: {
+    opacity: 0.65,
+  },
+  actionErrorBanner: {
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  actionErrorText: {
+    color: '#b91c1c',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  sectionCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    marginBottom: 14,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  sectionSubtitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#64748b',
+  },
+  emptyContributorsText: {
+    fontSize: 13,
+    color: '#64748b',
+    paddingVertical: 8,
+  },
+  contributorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  contributorRowLast: {
+    borderBottomWidth: 0,
+    paddingBottom: 2,
+  },
+  contributorAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#eff6ff',
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  contributorAvatarText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#2563eb',
+  },
+  contributorInfo: {
+    flex: 1,
+    marginRight: 10,
+  },
+  contributorName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0f172a',
+  },
+  contributorEmail: {
+    fontSize: 12,
+    color: '#64748b',
+    marginTop: 1,
+  },
+  contributorRight: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  contributorAmount: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  removeButton: {
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    minWidth: 64,
+    alignItems: 'center',
+  },
+  removeButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#dc2626',
+  },
+  emptyAddText: {
+    fontSize: 13,
+    color: '#64748b',
+    marginTop: 8,
+  },
+  inputLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  memberChipsContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  memberChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+  },
+  memberChipSelected: {
+    backgroundColor: '#eff6ff',
+    borderColor: '#2563eb',
+  },
+  memberChipName: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  memberChipNameSelected: {
+    color: '#1d4ed8',
+  },
+  addInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  amountInputWrapper: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 44,
+  },
+  currencyPrefix: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#64748b',
+    marginRight: 4,
+  },
+  amountInput: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#0f172a',
+    paddingVertical: 0,
+  },
+  addButton: {
+    backgroundColor: '#2563eb',
+    borderRadius: 10,
+    height: 44,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 76,
+  },
+  addButtonText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+});
