@@ -20,21 +20,30 @@ export interface AutoAddedNotificationInput {
 const AUTO_ADDED_CHANNEL_ID = 'expense-auto-added';
 const AUTO_ADDED_TYPE = 'auto_added_expense';
 
-// Show banner & play sound even when the app is in the foreground
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
+// Show banner & play sound even when the app is in the foreground (native only)
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+}
 
 /**
  * Initializes local push notifications and requests permission on iOS & Android 13+.
- * All notifications triggered by SMS auto-add run locally on-device.
+ * On web, uses the browser Notification API when available.
  */
 export async function initializeNotifications(): Promise<NotificationInitResult> {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      return { granted: window.Notification.permission === 'granted' };
+    }
+    return { granted: false };
+  }
+
   try {
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync(AUTO_ADDED_CHANNEL_ID, {
@@ -65,19 +74,36 @@ export async function initializeNotifications(): Promise<NotificationInitResult>
 export async function sendAutoAddedExpenseNotification(
   input: AutoAddedNotificationInput
 ): Promise<boolean> {
-  try {
-    const safeDescription = input.description.trim() || 'Bank Expense';
-    const formattedAmount = Number.isFinite(input.amount)
-      ? input.amount.toFixed(2)
-      : '0.00';
-    const categorySuffix = input.categoryName
-      ? ` (${input.categoryName})`
-      : '';
+  const safeDescription = input.description.trim() || 'Bank Expense';
+  const formattedAmount = Number.isFinite(input.amount)
+    ? input.amount.toFixed(2)
+    : '0.00';
+  const categorySuffix = input.categoryName
+    ? ` (${input.categoryName})`
+    : '';
+  const bodyText = `₹${formattedAmount} · ${safeDescription}${categorySuffix} — Tap to view or edit`;
 
+  if (Platform.OS === 'web') {
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      window.Notification.permission === 'granted'
+    ) {
+      try {
+        new window.Notification('Expense Auto-Added', { body: bodyText });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  try {
     await Notifications.scheduleNotificationAsync({
       content: {
         title: 'Expense Auto-Added',
-        body: `₹${formattedAmount} · ${safeDescription}${categorySuffix} — Tap to view or edit`,
+        body: bodyText,
         sound: 'default',
         data: {
           type: AUTO_ADDED_TYPE,
@@ -116,6 +142,10 @@ function extractExpenseId(
 export function subscribeToExpenseNotificationTaps(
   onOpenExpense: (expenseId: number) => void
 ): () => void {
+  if (Platform.OS === 'web') {
+    return () => {};
+  }
+
   let lastHandledId: string | null = null;
 
   const handleResponse = (
@@ -154,6 +184,9 @@ export function subscribeToExpenseNotificationTaps(
  * Displays a foreground in-app notification alert for manual expense updates.
  */
 export function notifyExpenseUpdate(title: string, message: string): void {
+  if (Platform.OS === 'web') {
+    return;
+  }
   Alert.alert(title, message);
 }
 

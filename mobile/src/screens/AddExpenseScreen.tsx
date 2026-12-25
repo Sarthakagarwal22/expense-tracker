@@ -652,18 +652,41 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
 
             <View style={[styles.fieldGroup, styles.halfField]}>
               <Text style={styles.label}>Date</Text>
-              <TouchableOpacity
-                style={styles.dateTrigger}
-                onPress={() => setDatePickerOpen(true)}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="Select expense date"
-              >
-                <Text style={styles.dateTriggerText}>
-                  {formatDisplayDate(date)}
-                </Text>
-                <Text style={styles.dropdownChevron}>▾</Text>
-              </TouchableOpacity>
+              {Platform.OS === 'web' ? (
+                React.createElement('input', {
+                  type: 'date',
+                  value: date,
+                  onChange: (e: { target: { value: string } }) => {
+                    setDate(e.target.value);
+                    setErrorMessage(null);
+                  },
+                  style: {
+                    height: 44,
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    borderRadius: 10,
+                    border: '1px solid #e2e8f0',
+                    backgroundColor: '#ffffff',
+                    padding: '0 12px',
+                    fontSize: 14,
+                    color: '#0f172a',
+                    fontFamily: 'inherit',
+                  },
+                })
+              ) : (
+                <TouchableOpacity
+                  style={styles.dateTrigger}
+                  onPress={() => setDatePickerOpen(true)}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Select expense date"
+                >
+                  <Text style={styles.dateTriggerText}>
+                    {formatDisplayDate(date)}
+                  </Text>
+                  <Text style={styles.dropdownChevron}>▾</Text>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
 

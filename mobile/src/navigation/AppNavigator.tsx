@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, StyleSheet, Text, View } from 'react-native';
 import {
   NavigationContainer,
   createNavigationContainerRef,
@@ -192,14 +192,34 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
         // Ignore cleanup errors
       }
 
-      const parsedUrl = Linking.parse(url);
-      const rawText = parsedUrl.queryParams?.text;
-      const rawSender = parsedUrl.queryParams?.sender;
-      const rawMode = parsedUrl.queryParams?.mode;
-      const text = typeof rawText === 'string' ? rawText : '';
-      const sender = typeof rawSender === 'string' ? rawSender : null;
-      const forceReview =
-        typeof rawMode === 'string' && rawMode.toLowerCase() === 'review';
+      // Support both query params (?sender=&text=) and privacy-preserving web hash
+      // fragments (#sender=&text= — never sent to Vercel or any HTTP server!)
+      let text = '';
+      let sender: string | null = null;
+      let forceReview = false;
+
+      if (url.includes('#')) {
+        const hashPart = url.slice(url.indexOf('#') + 1);
+        const hashParams = new URLSearchParams(hashPart);
+        const hText = hashParams.get('text');
+        const hSender = hashParams.get('sender');
+        const hMode = hashParams.get('mode');
+        if (hText !== null) text = hText;
+        if (hSender !== null) sender = hSender;
+        if (hMode && hMode.toLowerCase() === 'review') forceReview = true;
+      }
+
+      if (!text) {
+        const parsedUrl = Linking.parse(url);
+        const rawText = parsedUrl.queryParams?.text;
+        const rawSender = parsedUrl.queryParams?.sender;
+        const rawMode = parsedUrl.queryParams?.mode;
+        text = typeof rawText === 'string' ? rawText : '';
+        sender = typeof rawSender === 'string' ? rawSender : sender;
+        forceReview =
+          forceReview ||
+          (typeof rawMode === 'string' && rawMode.toLowerCase() === 'review');
+      }
 
       const parsed = parseBankNotification(text, categories, sender);
 
@@ -240,6 +260,23 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
   );
 
   useEffect(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const checkWebUrl = () => {
+        if (/add-from-sms(?:[?#]|$)/i.test(window.location.href)) {
+          const fullUrl = window.location.href;
+          if (window.location.hash || window.location.search) {
+            window.history.replaceState({}, '', '/');
+          }
+          void handleIncomingSmsUrl(fullUrl);
+        }
+      };
+      checkWebUrl();
+      window.addEventListener('hashchange', checkWebUrl);
+      return () => {
+        window.removeEventListener('hashchange', checkWebUrl);
+      };
+    }
+
     Linking.getInitialURL()
       .then((initialUrl) => void handleIncomingSmsUrl(initialUrl))
       .catch(() => {});

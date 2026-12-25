@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -108,6 +109,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onTokenReceived }) => 
     setError(null);
     setStatusMessage('Waiting for Google sign-in...');
     setLoading(true);
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.location.href = getGoogleLoginUrl({ platform: 'web' });
+      return;
+    }
 
     try {
       const nonce = createRandomNonce();

@@ -65,16 +65,20 @@ export async function clearStoredToken(): Promise<void> {
   await AsyncStorage.removeItem(TOKEN_KEY);
 }
 
-/** Returns the Google OAuth login endpoint URL for the mobile client. */
+/** Returns the Google OAuth login endpoint URL for mobile or web clients. */
 export function getGoogleLoginUrl(options?: {
+  platform?: 'mobile' | 'web';
   redirectUri?: string;
   nonce?: string;
 }): string {
-  const params = new URLSearchParams({ platform: 'mobile' });
-  if (options?.nonce) {
-    params.set('nonce', options.nonce);
-  } else if (options?.redirectUri) {
-    params.set('redirect_uri', options.redirectUri);
+  const platform = options?.platform ?? 'mobile';
+  const params = new URLSearchParams({ platform });
+  if (platform === 'mobile') {
+    if (options?.nonce) {
+      params.set('nonce', options.nonce);
+    } else if (options?.redirectUri) {
+      params.set('redirect_uri', options.redirectUri);
+    }
   }
   return `${API_BASE_URL}/auth/google?${params.toString()}`;
 }

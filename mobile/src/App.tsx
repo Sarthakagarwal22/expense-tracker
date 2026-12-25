@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   StatusBar,
   StyleSheet,
   Text,
@@ -93,6 +94,16 @@ export default function App(): React.JSX.Element {
     setLoading(true);
     setSessionError(null);
     try {
+      // On web, capture ?token=... after Google OAuth redirect before calling /auth/me
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const urlToken = params.get('token');
+        if (urlToken) {
+          await setStoredToken(urlToken);
+          window.history.replaceState({}, '', '/');
+        }
+      }
+
       const token = await getStoredToken();
       if (!token) {
         resetSessionState();
@@ -139,6 +150,16 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     void initializeNotifications();
     void loadSession();
+    if (
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      typeof navigator !== 'undefined' &&
+      'serviceWorker' in navigator
+    ) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {
+        // Ignore service worker registration failures in local/unsupported contexts
+      });
+    }
   }, [loadSession]);
 
   const handleTokenReceived = useCallback(
@@ -284,21 +305,33 @@ export default function App(): React.JSX.Element {
   return (
     <SafeAreaProvider>
       <StatusBar barStyle="dark-content" />
-      <AppNavigator
-        user={user}
-        households={households}
-        activeHouseholdId={activeHousehold?.id ?? null}
-        household={activeHousehold}
-        categories={categories}
-        onTokenReceived={handleTokenReceived}
-        onLogout={handleLogout}
-        onHouseholdReady={handleHouseholdReady}
-        onSelectHousehold={handleSelectHousehold}
-        onRefreshHouseholds={refreshHouseholds}
-        onRefreshCategories={handleRefreshCategories}
-        onEnsureMembersLoaded={ensureMembersLoaded}
-        onEnsureCategoriesLoaded={ensureCategoriesLoaded}
-      />
+      <View
+        style={
+          Platform.OS === 'web' ? styles.webOuterShell : styles.nativeShell
+        }
+      >
+        <View
+          style={
+            Platform.OS === 'web' ? styles.webPhoneFrame : styles.nativeShell
+          }
+        >
+          <AppNavigator
+            user={user}
+            households={households}
+            activeHouseholdId={activeHousehold?.id ?? null}
+            household={activeHousehold}
+            categories={categories}
+            onTokenReceived={handleTokenReceived}
+            onLogout={handleLogout}
+            onHouseholdReady={handleHouseholdReady}
+            onSelectHousehold={handleSelectHousehold}
+            onRefreshHouseholds={refreshHouseholds}
+            onRefreshCategories={handleRefreshCategories}
+            onEnsureMembersLoaded={ensureMembersLoaded}
+            onEnsureCategoriesLoaded={ensureCategoriesLoaded}
+          />
+        </View>
+      </View>
     </SafeAreaProvider>
   );
 }
@@ -309,6 +342,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#f8fafc',
+  },
+  nativeShell: {
+    flex: 1,
+  },
+  webOuterShell: {
+    flex: 1,
+    backgroundColor: '#e2e8f0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webPhoneFrame: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 480,
+    backgroundColor: '#f8fafc',
+    overflow: 'hidden',
   },
   errorContainer: {
     flex: 1,

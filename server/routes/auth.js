@@ -12,7 +12,9 @@ const {
 const router = express.Router();
 
 function getClientUrl() {
-  return process.env.CLIENT_URL || 'http://localhost:5173';
+  const raw = process.env.CLIENT_URL || 'http://localhost:5173';
+  // CLIENT_URL may be comma-separated for CORS; use the first origin for OAuth redirects
+  return raw.split(',')[0].trim().replace(/\/+$/, '') || 'http://localhost:5173';
 }
 
 function getMobileScheme() {

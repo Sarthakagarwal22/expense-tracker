@@ -6,13 +6,21 @@
     "scheme": "expensetracker",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "platforms": ["ios", "android"],
+    "platforms": ["ios", "android", "web"],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.expensetracker.household"
     },
     "android": {
       "package": "com.expensetracker.household"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "name": "Expense Tracker",
+      "shortName": "Expenses",
+      "themeColor": "#4f46e5",
+      "backgroundColor": "#f8fafc"
     },
     "plugins": [
       "expo-web-browser",
