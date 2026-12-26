@@ -1,6 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  Alert,
   Image,
   Platform,
   ScrollView,
@@ -10,7 +9,13 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { confirmAction } from '../services/dialog';
+import { confirmAction, showAlert } from '../services/dialog';
+import {
+  getNotificationPermissionStatus,
+  requestNotificationPermission,
+  sendTestNotification,
+  type NotificationPermissionStatus,
+} from '../services/notifications';
 import type { Household, User } from '../types';
 
 export interface ProfileScreenProps {
@@ -32,6 +37,54 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onOpenAutomation,
   onLogout,
 }) => {
+  const [notifStatus, setNotifStatus] =
+    useState<NotificationPermissionStatus>('default');
+  const [notifBusy, setNotifBusy] = useState(false);
+
+  useEffect(() => {
+    void getNotificationPermissionStatus().then(setNotifStatus);
+  }, []);
+
+  const handleEnableNotifications = async () => {
+    if (notifBusy) return;
+    setNotifBusy(true);
+    try {
+      const next = await requestNotificationPermission();
+      setNotifStatus(next);
+      if (next === 'granted') {
+        await sendTestNotification();
+      } else if (next === 'denied') {
+        showAlert(
+          'Notifications Blocked',
+          'Please allow notifications for this app in your browser or device settings.'
+        );
+      } else if (next === 'unsupported') {
+        showAlert(
+          'Not Supported',
+          'On iPhone/iPad (iOS 16.4+), add this site to your Home Screen first and open it from there to enable notifications.'
+        );
+      }
+    } finally {
+      setNotifBusy(false);
+    }
+  };
+
+  const handleSendTestNotification = async () => {
+    if (notifBusy) return;
+    setNotifBusy(true);
+    try {
+      const sent = await sendTestNotification();
+      if (!sent) {
+        showAlert(
+          'Could Not Send',
+          'Check that notifications are allowed in your browser or device settings.'
+        );
+      }
+    } finally {
+      setNotifBusy(false);
+    }
+  };
+
   const handleLogoutPress = () => {
     confirmAction({
       title: 'Logout',
@@ -69,6 +122,81 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               </Text>
             </View>
           ) : null}
+        </View>
+
+        <View style={styles.sectionCard}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Notifications</Text>
+            <View
+              style={[
+                styles.statusBadge,
+                notifStatus === 'granted'
+                  ? styles.statusGranted
+                  : notifStatus === 'denied'
+                  ? styles.statusDenied
+                  : styles.statusDefault,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.statusBadgeText,
+                  notifStatus === 'granted'
+                    ? styles.statusGrantedText
+                    : notifStatus === 'denied'
+                    ? styles.statusDeniedText
+                    : styles.statusDefaultText,
+                ]}
+              >
+                {notifStatus === 'granted'
+                  ? 'Enabled'
+                  : notifStatus === 'denied'
+                  ? 'Blocked'
+                  : notifStatus === 'unsupported'
+                  ? 'Unsupported'
+                  : 'Off'}
+              </Text>
+            </View>
+          </View>
+          <Text style={styles.sectionDesc}>
+            Get a notification whenever an expense is auto-added from a bank SMS
+            — tap it to jump straight to that expense and review or edit.
+            {Platform.OS === 'web'
+              ? ' On iOS 16.4+, open this app from your Home Screen icon to enable.'
+              : ''}
+          </Text>
+
+          {notifStatus === 'granted' ? (
+            <TouchableOpacity
+              style={styles.notifSecondaryBtn}
+              onPress={() => void handleSendTestNotification()}
+              disabled={notifBusy}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Send Test Notification"
+            >
+              <Text style={styles.notifSecondaryBtnText}>
+                {notifBusy ? 'Sending...' : 'Send Test Notification'}
+              </Text>
+            </TouchableOpacity>
+          ) : notifStatus === 'denied' ? (
+            <Text style={styles.notifHint}>
+              Notifications are blocked. Re-enable them in your browser or OS
+              settings for this site/app.
+            </Text>
+          ) : (
+            <TouchableOpacity
+              style={styles.notifPrimaryBtn}
+              onPress={() => void handleEnableNotifications()}
+              disabled={notifBusy}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Enable Notifications"
+            >
+              <Text style={styles.notifPrimaryBtnText}>
+                {notifBusy ? 'Requesting...' : 'Enable Notifications'}
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         <View style={styles.sectionCard}>
@@ -184,6 +312,70 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     color: '#0f172a',
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  statusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  statusGranted: {
+    backgroundColor: '#dcfce7',
+  },
+  statusDenied: {
+    backgroundColor: '#fee2e2',
+  },
+  statusDefault: {
+    backgroundColor: '#f1f5f9',
+  },
+  statusBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  statusGrantedText: {
+    color: '#15803d',
+  },
+  statusDeniedText: {
+    color: '#b91c1c',
+  },
+  statusDefaultText: {
+    color: '#475569',
+  },
+  notifPrimaryBtn: {
+    backgroundColor: '#4f46e5',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  notifPrimaryBtnText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  notifSecondaryBtn: {
+    backgroundColor: '#f1f5f9',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  notifSecondaryBtnText: {
+    color: '#0f172a',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  notifHint: {
+    fontSize: 12,
+    color: '#b91c1c',
+    lineHeight: 17,
   },
   sectionDesc: {
     fontSize: 13,

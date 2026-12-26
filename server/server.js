@@ -13,6 +13,7 @@ const authRoutes = require('./routes/auth');
 const expenseRoutes = require('./routes/expenses');
 const categoryRoutes = require('./routes/categories');
 const dashboardRoutes = require('./routes/dashboard');
+const automationRoutes = require('./routes/automation');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 const app = express();
@@ -82,6 +83,9 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+// Must be mounted before /api/expenses so token-authenticated Shortcut requests bypass requireAuth
+app.post('/api/expenses/from-sms', automationRoutes.handleFromSms);
+app.use('/api/automation', automationRoutes.router);
 app.use('/api/expenses', expenseRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/dashboard', dashboardRoutes);

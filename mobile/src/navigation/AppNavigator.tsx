@@ -610,6 +610,7 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
             >
               {({ navigation }) => (
                 <AutomationScreen
+                  household={household}
                   categories={categories}
                   onUseParsedExpense={(prefill) =>
                     navigation.navigate('AddExpense', { prefill })

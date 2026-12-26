@@ -6,7 +6,22 @@
     "scheme": "expensetracker",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "platforms": ["ios", "android", "web"],
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ],
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
+      "url": "https://u.expo.dev/edffbe19-6632-4af7-be17-3a9bd4b3aaad",
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      }
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.expensetracker.household"
@@ -26,6 +41,12 @@
       "expo-web-browser",
       "expo-notifications",
       "./plugins/withBankNotificationListener"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "edffbe19-6632-4af7-be17-3a9bd4b3aaad"
+      }
+    },
+    "owner": "sarthak_agarwal22"
   }
 }

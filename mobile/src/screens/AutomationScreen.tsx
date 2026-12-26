@@ -1,7 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Platform,
   ScrollView,
   Share,
@@ -14,14 +13,25 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Linking from 'expo-linking';
 import {
+  API_BASE_URL,
+  automationApi,
+  type AutomationTokenInfo,
+} from '../services/api';
+import {
   SAMPLE_BANK_MESSAGES,
   parseBankNotification,
   toExpensePrefill,
 } from '../services/notificationParser';
-import { showAlert } from '../services/dialog';
-import type { Category, ExpensePrefill, ParsedBankExpense } from '../types';
+import { confirmAction, showAlert } from '../services/dialog';
+import type {
+  Category,
+  ExpensePrefill,
+  Household,
+  ParsedBankExpense,
+} from '../types';
 
 export interface AutomationScreenProps {
+  household?: Household | null;
   categories: Category[];
   onUseParsedExpense: (prefill: ExpensePrefill) => void;
   onAutoAddExpense?: (parsed: ParsedBankExpense) => Promise<number | null>;
@@ -35,6 +45,7 @@ export interface AutomationScreenProps {
  * - Live on-device parser, sender gate & category classifier tester
  */
 export const AutomationScreen: React.FC<AutomationScreenProps> = ({
+  household,
   categories,
   onUseParsedExpense,
   onAutoAddExpense,
@@ -49,6 +60,86 @@ export const AutomationScreen: React.FC<AutomationScreenProps> = ({
   const [activeTab, setActiveTab] = useState<'ios' | 'android'>(
     Platform.OS === 'ios' ? 'ios' : 'android'
   );
+  const [tokens, setTokens] = useState<AutomationTokenInfo[]>([]);
+  const [loadingTokens, setLoadingTokens] = useState<boolean>(false);
+  const [creatingToken, setCreatingToken] = useState<boolean>(false);
+  const [newlyCreatedToken, setNewlyCreatedToken] = useState<string | null>(null);
+
+  const smsEndpointUrl = `${API_BASE_URL}/expenses/from-sms`;
+
+  const loadTokens = useCallback(async () => {
+    setLoadingTokens(true);
+    try {
+      const list = await automationApi.listTokens();
+      setTokens(list);
+    } catch {
+      // Ignore transient load error
+    } finally {
+      setLoadingTokens(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadTokens();
+  }, [loadTokens]);
+
+  const copyOrShare = async (value: string, label: string) => {
+    if (
+      Platform.OS === 'web' &&
+      typeof navigator !== 'undefined' &&
+      navigator.clipboard?.writeText
+    ) {
+      try {
+        await navigator.clipboard.writeText(value);
+        showAlert('Copied', `${label} copied to clipboard.`);
+        return;
+      } catch {
+        // Fall through to Share
+      }
+    }
+    try {
+      await Share.share({ message: value });
+    } catch {
+      // Ignore cancelled share
+    }
+  };
+
+  const handleGenerateToken = async () => {
+    if (creatingToken) return;
+    setCreatingToken(true);
+    try {
+      const { token } = await automationApi.createToken({
+        householdId: household?.id,
+        label: 'iOS Shortcut',
+      });
+      setNewlyCreatedToken(token);
+      await loadTokens();
+    } catch {
+      showAlert(
+        'Could Not Generate Token',
+        'Please make sure you are signed in and belong to a household.'
+      );
+    } finally {
+      setCreatingToken(false);
+    }
+  };
+
+  const handleRevokeToken = (item: AutomationTokenInfo) => {
+    confirmAction({
+      title: 'Revoke Token',
+      message: `Revoke "${item.label}" (${item.token_prefix})? Any Shortcut using it will stop working.`,
+      confirmText: 'Revoke',
+      destructive: true,
+      onConfirm: () => {
+        void automationApi
+          .revokeToken(item.id)
+          .then(() => loadTokens())
+          .catch(() =>
+            showAlert('Revoke Failed', 'Could not revoke token. Please try again.')
+          );
+      },
+    });
+  };
 
   const standaloneUrlTemplate = 'expensetracker://add-from-sms?sender=&text=';
   const expoGoUrlTemplate = useMemo(
@@ -255,6 +346,112 @@ export const AutomationScreen: React.FC<AutomationScreenProps> = ({
             </View>
           </View>
         )}
+
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>
+            Locked-Phone Server Backup (Shortcut Token)
+          </Text>
+          <Text style={styles.cardDesc}>
+            Because iOS blocks opening a browser/PWA while locked, generate a
+            revocable token below so your Apple Shortcut can POST directly to{' '}
+            <Text style={styles.mono}>/api/expenses/from-sms</Text>. Only a
+            SHA-256 hash is stored, and the token is scoped strictly to adding
+            SMS expenses.
+          </Text>
+
+          {newlyCreatedToken ? (
+            <View style={styles.newTokenBox}>
+              <Text style={styles.newTokenLabel}>
+                Copy this token now — it won&apos;t be shown again:
+              </Text>
+              <TouchableOpacity
+                style={styles.codeBox}
+                onPress={() =>
+                  void copyOrShare(newlyCreatedToken, 'Shortcut token')
+                }
+              >
+                <Text style={styles.codeText} selectable numberOfLines={2}>
+                  {newlyCreatedToken}
+                </Text>
+                <Text style={styles.copyLink}>Copy</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          <TouchableOpacity
+            style={styles.generateTokenBtn}
+            onPress={() => void handleGenerateToken()}
+            disabled={creatingToken}
+            activeOpacity={0.85}
+          >
+            {creatingToken ? (
+              <ActivityIndicator size="small" color="#ffffff" />
+            ) : (
+              <Text style={styles.generateTokenBtnText}>
+                + Generate Shortcut Token
+              </Text>
+            )}
+          </TouchableOpacity>
+
+          <Text style={[styles.fieldLabel, { marginTop: 12 }]}>
+            Shortcut Endpoint (POST JSON: sender, text)
+          </Text>
+          <TouchableOpacity
+            style={styles.codeBox}
+            onPress={() => void copyOrShare(smsEndpointUrl, 'Endpoint URL')}
+          >
+            <Text style={styles.codeText} numberOfLines={2}>
+              {smsEndpointUrl}
+            </Text>
+            <Text style={styles.copyLink}>Copy</Text>
+          </TouchableOpacity>
+
+          <View style={styles.stepList}>
+            <Text style={styles.stepItem}>
+              • Header: <Text style={styles.mono}>Authorization: Bearer &lt;token&gt;</Text>
+            </Text>
+            <Text style={styles.stepItem}>
+              • Header: <Text style={styles.mono}>Content-Type: application/json</Text>
+            </Text>
+            <Text style={styles.stepItem}>
+              • JSON body: <Text style={styles.mono}>sender</Text> and{' '}
+              <Text style={styles.mono}>text</Text> from Shortcut Input.
+            </Text>
+          </View>
+
+          {loadingTokens ? (
+            <ActivityIndicator
+              size="small"
+              color="#4f46e5"
+              style={{ marginTop: 10 }}
+            />
+          ) : tokens.length > 0 ? (
+            <View style={styles.tokenList}>
+              <Text style={styles.fieldLabel}>Active Tokens</Text>
+              {tokens.map((item) => (
+                <View key={item.id} style={styles.tokenRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.tokenTitle}>
+                      {item.label} · {item.token_prefix}
+                    </Text>
+                    <Text style={styles.tokenMeta}>
+                      {item.household_name || `Household #${item.household_id}`}
+                      {item.last_used_at
+                        ? ` · Used ${new Date(item.last_used_at).toLocaleDateString()}`
+                        : ' · Never used'}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.revokeBtn}
+                    onPress={() => handleRevokeToken(item)}
+                  >
+                    <Text style={styles.revokeBtnText}>Revoke</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </View>
 
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Test Bank Message Parser</Text>
@@ -473,6 +670,70 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#64748b',
     lineHeight: 19,
+  },
+  newTokenBox: {
+    backgroundColor: '#fefce8',
+    borderWidth: 1,
+    borderColor: '#fde047',
+    borderRadius: 10,
+    padding: 10,
+    gap: 6,
+  },
+  newTokenLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#854d0e',
+  },
+  generateTokenBtn: {
+    backgroundColor: '#4f46e5',
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  generateTokenBtnText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  tokenList: {
+    marginTop: 8,
+    gap: 8,
+  },
+  tokenRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  tokenTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  tokenMeta: {
+    fontSize: 11,
+    color: '#64748b',
+    marginTop: 2,
+  },
+  revokeBtn: {
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  revokeBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#dc2626',
   },
   stepList: {
     gap: 8,

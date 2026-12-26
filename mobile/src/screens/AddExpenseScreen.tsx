@@ -19,6 +19,7 @@ import DateTimePicker, {
   type DateTimePickerEvent,
 } from '@react-native-community/datetimepicker';
 import { categoriesApi, expensesApi, queueOfflineExpense } from '../services/api';
+import { filterCategoriesWithAliases } from '../../../shared/sms-parser/categoryAliases';
 import { showAlert } from '../services/dialog';
 import {
   formatExpenseNotification,
@@ -453,11 +454,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
   );
 
   const filteredCategories = useMemo(() => {
-    const q = categorySearch.trim().toLowerCase();
-    if (!q) {
-      return localCategories;
-    }
-    return localCategories.filter((c) => c.name.toLowerCase().includes(q));
+    return filterCategoriesWithAliases(localCategories, categorySearch);
   }, [localCategories, categorySearch]);
 
   useEffect(() => {
@@ -834,9 +831,10 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                     border: '1px solid #e2e8f0',
                     backgroundColor: '#ffffff',
                     padding: '0 12px',
-                    fontSize: 14,
+                    fontSize: 15,
                     color: '#0f172a',
-                    fontFamily: 'inherit',
+                    fontFamily:
+                      '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
                   },
                 })
               ) : (
@@ -1208,7 +1206,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                     style={styles.modalSearchInput}
                     value={categorySearch}
                     onChangeText={setCategorySearch}
-                    placeholder="Search categories..."
+                    placeholder="Search category, medicine, dinner..."
                     placeholderTextColor="#94a3b8"
                     autoFocus
                     clearButtonMode="while-editing"
@@ -1217,8 +1215,19 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
 
                   <FlatList
                     data={[
-                      { id: -1, name: 'Uncategorized', color: '#94a3b8', icon: '📦', isUncategorized: true },
-                      ...filteredCategories.map((c) => ({ ...c, isUncategorized: false })),
+                      {
+                        id: -1,
+                        name: 'Uncategorized',
+                        color: '#94a3b8',
+                        icon: '📦',
+                        isUncategorized: true,
+                        matchedAlias: null as string | null,
+                      },
+                      ...filteredCategories.map(({ category, matchedAlias }) => ({
+                        ...category,
+                        isUncategorized: false,
+                        matchedAlias,
+                      })),
                     ]}
                     keyExtractor={(item) => String(item.id)}
                     keyboardShouldPersistTaps="handled"
@@ -1267,10 +1276,17 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                                 { backgroundColor: item.color || '#64748b' },
                               ]}
                             />
-                            <Text style={styles.modalOptionText}>
-                              {item.icon ? `${item.icon}  ` : ''}
-                              {item.name}
-                            </Text>
+                            <View>
+                              <Text style={styles.modalOptionText}>
+                                {item.icon ? `${item.icon}  ` : ''}
+                                {item.name}
+                              </Text>
+                              {item.matchedAlias ? (
+                                <Text style={styles.modalAliasHint}>
+                                  Matches &quot;{item.matchedAlias}&quot;
+                                </Text>
+                              ) : null}
+                            </View>
                           </View>
                           {isSelected ? (
                             <Text style={styles.modalCheckmark}>✓</Text>
@@ -1599,6 +1615,11 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '500',
     color: '#0f172a',
+  },
+  modalAliasHint: {
+    fontSize: 11,
+    color: '#64748b',
+    marginTop: 1,
   },
   modalCheckmark: {
     fontSize: 16,

@@ -1,6 +1,12 @@
 import { Alert, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 
+export type NotificationPermissionStatus =
+  | 'granted'
+  | 'denied'
+  | 'default'
+  | 'unsupported';
+
 export interface NotificationInitResult {
   granted: boolean;
 }
@@ -32,16 +38,105 @@ if (Platform.OS !== 'web') {
   });
 }
 
+function isWebNotificationSupported(): boolean {
+  return (
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    'Notification' in window
+  );
+}
+
+/** Reads current notification permission without triggering a browser prompt. */
+export async function getNotificationPermissionStatus(): Promise<NotificationPermissionStatus> {
+  if (Platform.OS === 'web') {
+    if (!isWebNotificationSupported()) {
+      return 'unsupported';
+    }
+    return window.Notification.permission;
+  }
+
+  try {
+    const current = await Notifications.getPermissionsAsync();
+    if (current.granted) return 'granted';
+    if (current.canAskAgain === false) return 'denied';
+    return 'default';
+  } catch {
+    return 'unsupported';
+  }
+}
+
+/**
+ * Explicitly requests notification permission.
+ * On iOS 16.4+ PWAs and Safari, this MUST be called directly from a button tap.
+ */
+export async function requestNotificationPermission(): Promise<NotificationPermissionStatus> {
+  if (Platform.OS === 'web') {
+    if (!isWebNotificationSupported()) {
+      return 'unsupported';
+    }
+    try {
+      return await window.Notification.requestPermission();
+    } catch {
+      return window.Notification.permission;
+    }
+  }
+
+  const init = await initializeNotifications();
+  if (init.granted) return 'granted';
+  return getNotificationPermissionStatus();
+}
+
+/**
+ * Displays a local notification on web via the Service Worker (`registration.showNotification`)
+ * so it works reliably on iOS 16.4+ Home Screen PWAs and Android Chrome.
+ */
+async function showWebNotification(
+  title: string,
+  options: NotificationOptions
+): Promise<boolean> {
+  if (!isWebNotificationSupported() || window.Notification.permission !== 'granted') {
+    return false;
+  }
+
+  // Prefer Service Worker registration (required for mobile PWAs)
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    try {
+      const existing = await navigator.serviceWorker.getRegistration();
+      if (existing) {
+        await existing.showNotification(title, options);
+        return true;
+      }
+      const registered = await navigator.serviceWorker.register('/sw.js');
+      const ready = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<ServiceWorkerRegistration>((resolve) =>
+          setTimeout(() => resolve(registered), 2000)
+        ),
+      ]);
+      await ready.showNotification(title, options);
+      return true;
+    } catch (err) {
+      console.warn('[Notifications] Service Worker showNotification failed:', err);
+    }
+  }
+
+  // Desktop fallback when no Service Worker is active (e.g. local dev)
+  try {
+    new window.Notification(title, options);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Initializes local push notifications and requests permission on iOS & Android 13+.
- * On web, uses the browser Notification API when available.
+ * On web, only checks permission (iOS requires a user tap via requestNotificationPermission).
  */
 export async function initializeNotifications(): Promise<NotificationInitResult> {
   if (Platform.OS === 'web') {
-    if (typeof window !== 'undefined' && 'Notification' in window) {
-      return { granted: window.Notification.permission === 'granted' };
-    }
-    return { granted: false };
+    const status = await getNotificationPermissionStatus();
+    return { granted: status === 'granted' };
   }
 
   try {
@@ -69,7 +164,7 @@ export async function initializeNotifications(): Promise<NotificationInitResult>
 
 /**
  * Fires an immediate local push notification when an SMS expense is auto-added.
- * Tapping the notification opens the expense directly for review or editing.
+ * Tapping the notification opens `/expenses/:expenseId` directly for review or editing.
  */
 export async function sendAutoAddedExpenseNotification(
   input: AutoAddedNotificationInput
@@ -84,19 +179,15 @@ export async function sendAutoAddedExpenseNotification(
   const bodyText = `₹${formattedAmount} · ${safeDescription}${categorySuffix} — Tap to view or edit`;
 
   if (Platform.OS === 'web') {
-    if (
-      typeof window !== 'undefined' &&
-      'Notification' in window &&
-      window.Notification.permission === 'granted'
-    ) {
-      try {
-        new window.Notification('Expense Auto-Added', { body: bodyText });
-        return true;
-      } catch {
-        return false;
-      }
-    }
-    return false;
+    return showWebNotification('Expense Auto-Added', {
+      body: bodyText,
+      tag: `expense-auto-added-${input.expenseId}`,
+      data: {
+        type: AUTO_ADDED_TYPE,
+        expenseId: input.expenseId,
+        url: `/expenses/${input.expenseId}`,
+      },
+    });
   }
 
   try {
@@ -122,6 +213,34 @@ export async function sendAutoAddedExpenseNotification(
   }
 }
 
+/** Sends a test local notification so the user can verify banner + click delivery. */
+export async function sendTestNotification(): Promise<boolean> {
+  if (Platform.OS === 'web') {
+    return showWebNotification('Notifications Enabled', {
+      body: 'Auto-added expenses will appear here. Tap them anytime to review or edit.',
+      tag: 'expense-tracker-test',
+      data: { url: '/' },
+    });
+  }
+
+  try {
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Notifications Enabled',
+        body: 'Auto-added expenses will appear here. Tap them anytime to review or edit.',
+        sound: 'default',
+      },
+      trigger:
+        Platform.OS === 'android'
+          ? { channelId: AUTO_ADDED_CHANNEL_ID }
+          : null,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function extractExpenseId(
   response: Notifications.NotificationResponse | null
 ): number | null {
@@ -136,14 +255,32 @@ function extractExpenseId(
 }
 
 /**
- * Subscribes to taps on auto-added expense notifications (both cold-start and
- * warm/foreground taps) and invokes `onOpenExpense(expenseId)`.
+ * Subscribes to taps on auto-added expense notifications (native cold/warm taps
+ * and web Service Worker `notificationclick` postMessages).
  */
 export function subscribeToExpenseNotificationTaps(
   onOpenExpense: (expenseId: number) => void
 ): () => void {
   if (Platform.OS === 'web') {
-    return () => {};
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      return () => {};
+    }
+    const handleMessage = (event: MessageEvent) => {
+      const payload = event.data as
+        | { type?: unknown; expenseId?: unknown }
+        | undefined;
+      if (!payload || payload.type !== AUTO_ADDED_TYPE) {
+        return;
+      }
+      const id = Number(payload.expenseId);
+      if (Number.isInteger(id) && id > 0) {
+        onOpenExpense(id);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleMessage);
+    };
   }
 
   let lastHandledId: string | null = null;

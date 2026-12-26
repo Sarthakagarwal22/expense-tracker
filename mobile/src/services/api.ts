@@ -561,3 +561,38 @@ export const dashboardApi = {
     return data;
   },
 };
+
+export interface AutomationTokenInfo {
+  id: number;
+  user_id: number;
+  household_id: number;
+  household_name?: string;
+  token_prefix: string;
+  label: string;
+  last_used_at: string | null;
+  created_at: string;
+}
+
+export const automationApi = {
+  async listTokens(): Promise<AutomationTokenInfo[]> {
+    const { data } = await api.get<{ tokens: AutomationTokenInfo[] }>(
+      '/automation/tokens'
+    );
+    return data.tokens ?? [];
+  },
+
+  async createToken(payload: {
+    householdId?: number;
+    label?: string;
+  }): Promise<{ token: string; tokenInfo: AutomationTokenInfo }> {
+    const { data } = await api.post<{
+      token: string;
+      tokenInfo: AutomationTokenInfo;
+    }>('/automation/tokens', payload);
+    return data;
+  },
+
+  async revokeToken(id: number): Promise<void> {
+    await api.delete(`/automation/tokens/${id}`);
+  },
+};
