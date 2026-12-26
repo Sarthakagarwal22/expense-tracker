@@ -11,10 +11,25 @@ const {
 
 const router = express.Router();
 
-function getClientUrl() {
+function getAllowedClientOrigins() {
   const raw = process.env.CLIENT_URL || 'http://localhost:5173';
-  // CLIENT_URL may be comma-separated for CORS; use the first origin for OAuth redirects
-  return raw.split(',')[0].trim().replace(/\/+$/, '') || 'http://localhost:5173';
+  return raw
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+function getClientUrl() {
+  const origins = getAllowedClientOrigins();
+  return origins[0] || 'http://localhost:5173';
+}
+
+function isAllowedWebOrigin(origin) {
+  if (typeof origin !== 'string') {
+    return false;
+  }
+  const normalized = origin.trim().replace(/\/+$/, '');
+  return getAllowedClientOrigins().includes(normalized);
 }
 
 function getMobileScheme() {
@@ -185,6 +200,11 @@ router.get('/google', (req, res, next) => {
     } else {
       state = 'mobile';
     }
+  } else {
+    const returnTo = typeof req.query.return_to === 'string' ? req.query.return_to.trim().replace(/\/+$/, '') : '';
+    if (isAllowedWebOrigin(returnTo)) {
+      state = `web:${Buffer.from(returnTo, 'utf8').toString('base64url')}`;
+    }
   }
 
   return passport.authenticate('google', {
@@ -238,6 +258,17 @@ router.get(
 
     if (rawState === 'mobile') {
       return sendMobileRedirectPage(req, res, `${getMobileScheme()}?token=${encodedToken}`);
+    }
+
+    if (rawState.startsWith('web:')) {
+      try {
+        const decoded = Buffer.from(rawState.slice(4), 'base64url').toString('utf8');
+        if (isAllowedWebOrigin(decoded)) {
+          return res.redirect(`${decoded}/login?token=${encodedToken}`);
+        }
+      } catch (_err) {
+        // Fall through to default CLIENT_URL
+      }
     }
 
     return res.redirect(`${getClientUrl()}/login?token=${encodedToken}`);
