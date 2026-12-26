@@ -57,6 +57,7 @@ class BankNotificationListenerService : NotificationListenerService() {
 
         private val DEBIT_KEYWORDS = listOf(
             "debited",
+            "deducted",
             "spent",
             "paid",
             "purchase",
