@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ExpenseCard } from '../components/ExpenseCard';
+import { ExpensesListSkeleton } from '../components/Skeleton';
 import {
   cacheExpenses,
   expensesApi,
@@ -20,11 +21,14 @@ import {
   getPendingExpenses,
   syncPendingExpenses,
 } from '../services/api';
+import { showAlert } from '../services/dialog';
 import type { Expense, Household } from '../types';
 
 export interface ExpensesScreenProps {
   household: Household | null;
   onOpenExpense: (expenseId: number) => void;
+  onEditExpense?: (expense: Expense) => void;
+  onExpenseDeleted?: () => void;
   onAddExpense: () => void;
   refreshKey?: number;
 }
@@ -136,6 +140,8 @@ function filterExpensesLocally(expenses: Expense[], query: string): Expense[] {
 export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
   household,
   onOpenExpense,
+  onEditExpense,
+  onExpenseDeleted,
   onAddExpense,
   refreshKey,
 }) => {
@@ -160,6 +166,8 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [syncing, setSyncing] = useState<boolean>(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
+  const [deleting, setDeleting] = useState<boolean>(false);
 
   const isMountedRef = useRef(true);
   const requestIdRef = useRef(0);
@@ -213,6 +221,8 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
       const requestId = ++requestIdRef.current;
 
       if (isMountedRef.current) {
+        setExpenses([]);
+        setHasMore(false);
         if (isRefresh) {
           setRefreshing(true);
         } else {
@@ -366,15 +376,35 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
     }
   }, [syncing, loadExpenses]);
 
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await expensesApi.remove(deleteTarget.id);
+      setDeleteTarget(null);
+      if (onExpenseDeleted) {
+        onExpenseDeleted();
+      } else {
+        void loadExpenses(false);
+      }
+    } catch {
+      showAlert('Delete Failed', 'Could not delete this expense. Please try again.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const renderExpenseItem = useCallback(
     ({ item }: { item: Expense }) => (
       <ExpenseCard
         expense={item}
         showContributors={household?.enable_contributors !== false}
         onPress={() => onOpenExpense(item.id)}
+        onEdit={onEditExpense}
+        onDelete={(exp) => setDeleteTarget(exp)}
       />
     ),
-    [onOpenExpense]
+    [household?.enable_contributors, onOpenExpense, onEditExpense]
   );
 
   const renderEmptyState = () => {
@@ -389,13 +419,8 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
       );
     }
 
-    if (loading && expenses.length === 0) {
-      return (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#2563eb" />
-          <Text style={styles.loadingText}>Loading expenses...</Text>
-        </View>
-      );
+    if (loading || refreshing) {
+      return <ExpensesListSkeleton />;
     }
 
     if (debouncedSearch) {
@@ -621,7 +646,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
         ) : null}
 
         <SectionList
-          sections={sections}
+          sections={loading || refreshing ? [] : sections}
           keyExtractor={(item) => String(item.id)}
           renderItem={renderExpenseItem}
           renderSectionHeader={({ section }) => (
@@ -684,12 +709,106 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
         >
           <Text style={styles.fabText}>+</Text>
         </TouchableOpacity>
+
+        <Modal
+          visible={deleteTarget !== null}
+          transparent
+          animationType="fade"
+          onRequestClose={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+        >
+          <View style={styles.deleteBackdrop}>
+            <View style={styles.deleteCard}>
+              <Text style={styles.deleteTitle}>Delete Expense</Text>
+              <Text style={styles.deleteBody}>
+                Are you sure you want to delete &quot;{deleteTarget?.description}&quot; (₹
+                {Number(deleteTarget?.amount ?? 0).toFixed(2)})?
+              </Text>
+              <View style={styles.deleteActions}>
+                <TouchableOpacity
+                  style={styles.deleteCancelBtn}
+                  disabled={deleting}
+                  onPress={() => setDeleteTarget(null)}
+                >
+                  <Text style={styles.deleteCancelText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.deleteConfirmBtn}
+                  disabled={deleting}
+                  onPress={() => void handleConfirmDelete()}
+                >
+                  {deleting ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <Text style={styles.deleteConfirmText}>Delete</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
       </View>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
+  deleteBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  deleteCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 20,
+  },
+  deleteTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#0f172a',
+    marginBottom: 8,
+  },
+  deleteBody: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#475569',
+    marginBottom: 20,
+  },
+  deleteActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+  },
+  deleteCancelBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#f1f5f9',
+  },
+  deleteCancelText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  deleteConfirmBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#dc2626',
+    minWidth: 78,
+    alignItems: 'center',
+  },
+  deleteConfirmText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
   safeArea: {
     flex: 1,
     backgroundColor: '#f8fafc',

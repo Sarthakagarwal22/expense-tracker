@@ -338,12 +338,153 @@ async function removeContributor(expenseId, userId) {
   return rows[0] || null;
 }
 
+/**
+ * Create multiple expenses (and their contributors) atomically inside a single DB transaction.
+ * If any insert fails, the entire transaction is rolled back.
+ * @param {Array<object>} items
+ * @param {number|string} createdBy
+ * @returns {Promise<Array<object>>}
+ */
+async function createExpensesBatch(items, createdBy) {
+  const client = await getClient();
+  const createdIds = [];
+
+  try {
+    await client.query('BEGIN');
+
+    for (const item of items) {
+      const { rows } = await client.query(
+        `INSERT INTO expenses (household_id, amount, description, date, category_id, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id`,
+        [
+          item.householdId,
+          item.amount,
+          item.description ?? null,
+          item.date,
+          item.categoryId ?? null,
+          createdBy,
+        ]
+      );
+
+      const newId = rows[0].id;
+      createdIds.push(newId);
+
+      const contributorList =
+        Array.isArray(item.contributors) && item.contributors.length > 0
+          ? item.contributors
+          : [{ user_id: createdBy, amount: item.amount }];
+
+      await insertContributors(client, newId, contributorList);
+    }
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  return Promise.all(createdIds.map((id) => findById(id)));
+}
+
+/**
+ * Atomically split an existing expense into multiple independent expenses:
+ * updates `existingId` with `items[0]` and creates `items.slice(1)` as new expenses.
+ * If any update or insert fails, the entire transaction is rolled back.
+ * @param {number|string} existingId
+ * @param {Array<object>} items
+ * @param {number|string} createdBy
+ * @returns {Promise<Array<object>|null>}
+ */
+async function splitUpdateExpense(existingId, items, createdBy) {
+  const client = await getClient();
+  const resultIds = [existingId];
+
+  try {
+    await client.query('BEGIN');
+
+    const primary = items[0];
+    const updateRes = await client.query(
+      `UPDATE expenses
+       SET amount = $1,
+           description = $2,
+           date = $3,
+           category_id = $4,
+           updated_at = NOW()
+       WHERE id = $5
+       RETURNING id, household_id`,
+      [
+        primary.amount,
+        primary.description ?? null,
+        primary.date,
+        primary.categoryId ?? null,
+        existingId,
+      ]
+    );
+
+    if (updateRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+
+    const householdId = updateRes.rows[0].household_id;
+
+    if (Array.isArray(primary.contributors)) {
+      await client.query('DELETE FROM expense_contributors WHERE expense_id = $1', [
+        existingId,
+      ]);
+      if (primary.contributors.length > 0) {
+        await insertContributors(client, existingId, primary.contributors);
+      }
+    }
+
+    for (const item of items.slice(1)) {
+      const insertRes = await client.query(
+        `INSERT INTO expenses (household_id, amount, description, date, category_id, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id`,
+        [
+          householdId,
+          item.amount,
+          item.description ?? null,
+          item.date,
+          item.categoryId ?? null,
+          createdBy,
+        ]
+      );
+
+      const newId = insertRes.rows[0].id;
+      resultIds.push(newId);
+
+      const contributorList =
+        Array.isArray(item.contributors) && item.contributors.length > 0
+          ? item.contributors
+          : [{ user_id: createdBy, amount: item.amount }];
+
+      await insertContributors(client, newId, contributorList);
+    }
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  return Promise.all(resultIds.map((id) => findById(id)));
+}
+
 module.exports = {
   listExpenses,
   countExpenses,
   findById,
   createExpense,
+  createExpensesBatch,
   updateExpense,
+  splitUpdateExpense,
   deleteExpense,
   addContributor,
   removeContributor,

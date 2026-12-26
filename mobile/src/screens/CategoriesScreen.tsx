@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import {
   ActivityIndicator,
@@ -20,7 +20,9 @@ import {
   YearMonthFilter,
   getYearMonthDateRange,
 } from '../components/YearMonthFilter';
+import { BudgetListSkeleton } from '../components/Skeleton';
 import { categoriesApi } from '../services/api';
+import { showAlert } from '../services/dialog';
 import type { Category, Household } from '../types';
 
 export interface CategoriesScreenProps {
@@ -103,7 +105,8 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
   const [selectedMonth, setSelectedMonth] = useState<string>(() =>
     String(new Date().getMonth() + 1)
   );
-  const [budgetCategories, setBudgetCategories] = useState<Category[]>(categories);
+  const [budgetCategories, setBudgetCategories] = useState<Category[]>([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [name, setName] = useState('');
@@ -122,16 +125,29 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
     [selectedYear, selectedMonth]
   );
 
+  const requestIdRef = useRef(0);
+
   const loadPeriodCategories = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     if (!household) {
       setBudgetCategories(categories);
+      setLoading(false);
       return;
     }
+    setLoading(true);
     try {
       const list = await categoriesApi.list(household.id, dateRange);
-      setBudgetCategories(list);
+      if (requestId === requestIdRef.current) {
+        setBudgetCategories(list);
+      }
     } catch {
-      setBudgetCategories(categories);
+      if (requestId === requestIdRef.current) {
+        setBudgetCategories(categories);
+      }
+    } finally {
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [household, dateRange, categories]);
 
@@ -211,7 +227,7 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
     if (trimmedBudget) {
       const parsed = Number(trimmedBudget);
       if (!Number.isFinite(parsed) || parsed < 0) {
-        Alert.alert('Invalid Budget', 'Enter a valid non-negative number.');
+        showAlert('Invalid Budget', 'Enter a valid non-negative number.');
         return;
       }
       budgetValue = parsed === 0 ? null : Math.round(parsed * 100) / 100;
@@ -219,7 +235,7 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
 
     const trimmedName = name.trim();
     if (!isEditingDefault && !trimmedName) {
-      Alert.alert('Validation Error', 'Category name is required.');
+      showAlert('Validation Error', 'Category name is required.');
       return;
     }
 
@@ -252,7 +268,7 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
       setFormVisible(false);
       await onRefresh();
     } catch (error) {
-      Alert.alert('Error', getErrorMessage(error, 'Failed to save changes.'));
+      showAlert('Error', getErrorMessage(error, 'Failed to save changes.'));
     } finally {
       setSubmitting(false);
     }
@@ -261,7 +277,7 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
   const openDeleteModal = (category: Category) => {
     setDeleteTarget(category);
     const otherCat = categories.find(
-      (c) => c.id !== category.id && c.name.toLowerCase() === 'other'
+      (c) => c.id !== category.id && c.name.toLowerCase() === 'miscellaneous'
     );
     setReassignToId(otherCat ? otherCat.id : null);
   };
@@ -274,7 +290,7 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
       setDeleteTarget(null);
       await onRefresh();
     } catch (error) {
-      Alert.alert('Delete Failed', getErrorMessage(error, 'Could not delete category.'));
+      showAlert('Delete Failed', getErrorMessage(error, 'Could not delete category.'));
     } finally {
       setDeleting(false);
     }
@@ -328,6 +344,10 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
           />
         }
       >
+        {loading || refreshing ? (
+          <BudgetListSkeleton />
+        ) : (
+          <>
         <View style={styles.summaryCard}>
           <View style={styles.summaryCol}>
             <Text style={styles.summaryLabel}>Monthly Budget</Text>
@@ -445,6 +465,8 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
             </View>
           );
         })}
+          </>
+        )}
       </ScrollView>
 
       {/* Create / Edit Category & Budget Modal */}

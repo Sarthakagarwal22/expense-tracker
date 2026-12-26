@@ -319,7 +319,7 @@ export function CategoriesPage({ household, categories, onRefresh }: CategoriesP
     setSuccessMsg(null);
     setDeleteTarget(category);
     const otherCat = categories.find(
-      (c) => c.id !== category.id && c.name.toLowerCase() === 'other'
+      (c) => c.id !== category.id && c.name.toLowerCase() === 'miscellaneous'
     );
     setReassignTo(otherCat ? String(otherCat.id) : '');
   };

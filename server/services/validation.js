@@ -391,6 +391,67 @@ const validateInvitePayload = (body) => {
   return { email, role };
 };
 
+/**
+ * Validates a batch create or split-update expense payload ({ householdId?, date?, description?, expenses: [...] }).
+ */
+const validateBatchExpensesPayload = (body, { isUpdate = false, fallbackHouseholdId } = {}) => {
+  if (!isPlainObject(body)) {
+    throw new AppError('Request body must be a JSON object', 400, [
+      'Request body must be a JSON object',
+    ]);
+  }
+
+  const rawItems = Array.isArray(body.expenses)
+    ? body.expenses
+    : Array.isArray(body.splits)
+    ? body.splits
+    : null;
+
+  if (!rawItems || rawItems.length === 0) {
+    throw new AppError('expenses must be a non-empty array', 400);
+  }
+  if (rawItems.length > 20) {
+    throw new AppError('Cannot split into more than 20 expenses at once', 400);
+  }
+
+  const topHouseholdId = body.householdId ?? body.household_id ?? fallbackHouseholdId;
+  const normalizedItems = [];
+  const errors = [];
+
+  rawItems.forEach((rawItem, index) => {
+    if (!isPlainObject(rawItem)) {
+      errors.push(`expenses[${index}] must be an object`);
+      return;
+    }
+
+    const merged = {
+      householdId: rawItem.householdId ?? rawItem.household_id ?? topHouseholdId,
+      amount: rawItem.amount,
+      description: rawItem.description ?? body.description,
+      date: rawItem.date ?? body.date,
+      categoryId: rawItem.categoryId !== undefined ? rawItem.categoryId : rawItem.category_id,
+      ...(rawItem.contributors !== undefined ? { contributors: rawItem.contributors } : {}),
+    };
+
+    try {
+      const validated = validateExpensePayload(merged, { isUpdate: false });
+      normalizedItems.push(validated);
+    } catch (err) {
+      errors.push(`expenses[${index}]: ${err.message}`);
+    }
+  });
+
+  if (!isUpdate && topHouseholdId !== undefined) {
+    parsePositiveInt(topHouseholdId, 'householdId');
+  }
+
+  assertNoErrors(errors);
+  return {
+    householdId: normalizedItems[0]?.householdId,
+    items: normalizedItems,
+  };
+};
+
 module.exports = {
   parsePositiveInt,
   parsePositiveAmount,
@@ -398,6 +459,7 @@ module.exports = {
   isValidHexColor,
   isValidEmail,
   validateExpensePayload,
+  validateBatchExpensesPayload,
   validateContributorPayload,
   validateCategoryPayload,
   validateBudgetPayload,

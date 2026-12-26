@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { authApi } from '../services/api';
+import { confirmAction, showAlert } from '../services/dialog';
 import type { Household } from '../types';
 
 export interface HouseholdsScreenProps {
@@ -155,7 +156,7 @@ export const HouseholdsScreen: React.FC<HouseholdsScreenProps> = ({
         message: `Join my "${householdName}" household on Expense Tracker using invite code: ${code}`,
       });
     } catch {
-      Alert.alert('Invite Code', code);
+      showAlert('Invite Code', code);
     }
   };
 
@@ -198,37 +199,36 @@ export const HouseholdsScreen: React.FC<HouseholdsScreenProps> = ({
       ? `Leave "${household.name}"? Your past expense history will remain in the household.`
       : `Remove ${memberName} from "${household.name}"? Their past expense history will remain.`;
 
-    Alert.alert(title, message, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: isSelf ? 'Leave' : 'Remove',
-        style: 'destructive',
-        onPress: async () => {
-          const key = `${household.id}-${memberId}`;
-          setError(null);
-          setSuccess(null);
-          setRemovingKey(key);
-          try {
-            await authApi.removeMember(household.id, memberId);
-            await onRefresh();
-            setSuccess(
-              isSelf
-                ? `You left "${household.name}".`
-                : `Removed ${memberName} from "${household.name}".`
-            );
-          } catch (err) {
-            setError(
-              getErrorMessage(
-                err,
-                isSelf ? 'Failed to leave household.' : 'Failed to remove member.'
-              )
-            );
-          } finally {
-            setRemovingKey(null);
-          }
-        },
+    confirmAction({
+      title,
+      message,
+      confirmText: isSelf ? 'Leave' : 'Remove',
+      destructive: true,
+      onConfirm: async () => {
+        const key = `${household.id}-${memberId}`;
+        setError(null);
+        setSuccess(null);
+        setRemovingKey(key);
+        try {
+          await authApi.removeMember(household.id, memberId);
+          await onRefresh();
+          setSuccess(
+            isSelf
+              ? `You left "${household.name}".`
+              : `Removed ${memberName} from "${household.name}".`
+          );
+        } catch (err) {
+          setError(
+            getErrorMessage(
+              err,
+              isSelf ? 'Failed to leave household.' : 'Failed to remove member.'
+            )
+          );
+        } finally {
+          setRemovingKey(null);
+        }
       },
-    ]);
+    });
   };
 
   const handleToggleContributors = async (household: Household, nextEnabled: boolean) => {

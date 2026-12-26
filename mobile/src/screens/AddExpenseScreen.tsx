@@ -19,6 +19,7 @@ import DateTimePicker, {
   type DateTimePickerEvent,
 } from '@react-native-community/datetimepicker';
 import { categoriesApi, expensesApi, queueOfflineExpense } from '../services/api';
+import { showAlert } from '../services/dialog';
 import {
   formatExpenseNotification,
   notifyExpenseUpdate,
@@ -47,6 +48,45 @@ export interface AddExpenseScreenProps {
 interface SplitEntry {
   selected: boolean;
   amount: string;
+}
+
+interface CategorySplitRow {
+  key: string;
+  categoryId: number | null;
+  amount: string;
+  description: string;
+}
+
+/**
+ * Proportionally scales base contributors to match a split expense's exact amount
+ * using integer-cent math so the sum always equals `splitAmount` to the paisa.
+ */
+function scaleContributorsForSplit(
+  baseContributors: { user_id: number; amount: number }[],
+  totalAmount: number,
+  splitAmount: number
+): { user_id: number; amount: number }[] {
+  const splitCents = Math.round(splitAmount * 100);
+  const totalCents = Math.round(totalAmount * 100);
+  if (baseContributors.length === 0 || totalCents <= 0 || splitCents <= 0) {
+    return [];
+  }
+  if (baseContributors.length === 1) {
+    return [{ user_id: baseContributors[0].user_id, amount: splitCents / 100 }];
+  }
+
+  let allocatedCents = 0;
+  return baseContributors.map((contrib, idx) => {
+    const isLast = idx === baseContributors.length - 1;
+    const shareCents = isLast
+      ? Math.max(1, splitCents - allocatedCents)
+      : Math.max(
+          1,
+          Math.round((Math.round(contrib.amount * 100) / totalCents) * splitCents)
+        );
+    allocatedCents += shareCents;
+    return { user_id: contrib.user_id, amount: shareCents / 100 };
+  });
 }
 
 function getTodayDateString(): string {
@@ -276,6 +316,68 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
   const [newCatIcon, setNewCatIcon] = useState<string>('📦');
   const [creatingCat, setCreatingCat] = useState<boolean>(false);
   const [datePickerOpen, setDatePickerOpen] = useState<boolean>(false);
+  const [categorySplitMode, setCategorySplitMode] = useState<boolean>(false);
+  const [activeSplitIndex, setActiveSplitIndex] = useState<number | null>(null);
+  const [categorySplits, setCategorySplits] = useState<CategorySplitRow[]>([
+    { key: 'split-1', categoryId: null, amount: '', description: '' },
+    { key: 'split-2', categoryId: null, amount: '', description: '' },
+  ]);
+
+  const handleToggleCategorySplitMode = () => {
+    if (!categorySplitMode) {
+      setCategorySplits([
+        {
+          key: `split-${Date.now()}-1`,
+          categoryId: selectedCategoryId,
+          amount: amount.trim(),
+          description: '',
+        },
+        {
+          key: `split-${Date.now()}-2`,
+          categoryId: null,
+          amount: '',
+          description: '',
+        },
+      ]);
+      setCategorySplitMode(true);
+    } else {
+      setSelectedCategoryId(categorySplits[0]?.categoryId ?? null);
+      setCategorySplitMode(false);
+    }
+    setErrorMessage(null);
+  };
+
+  const handleFillRemainder = () => {
+    const total = Number(amount);
+    if (!Number.isFinite(total) || total <= 0) {
+      return;
+    }
+    const emptyIdx = categorySplits.findIndex((r) => !r.amount.trim());
+    if (emptyIdx === -1) {
+      return;
+    }
+    const used = categorySplits.reduce((sum, r, i) => {
+      if (i === emptyIdx) return sum;
+      const val = Number(r.amount);
+      return sum + (Number.isFinite(val) && val > 0 ? val : 0);
+    }, 0);
+    const rem = Math.max(0, total - used);
+    setCategorySplits((prev) =>
+      prev.map((row, idx) =>
+        idx === emptyIdx
+          ? { ...row, amount: rem > 0 ? rem.toFixed(2) : '' }
+          : row
+      )
+    );
+    setErrorMessage(null);
+  };
+
+  const categorySplitSum = useMemo(() => {
+    return categorySplits.reduce((sum, row) => {
+      const val = Number(row.amount);
+      return sum + (Number.isFinite(val) && val > 0 ? val : 0);
+    }, 0);
+  }, [categorySplits]);
 
   useEffect(() => {
     setLocalCategories(categories);
@@ -284,14 +386,14 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
   const handleQuickCreateCategory = async () => {
     const trimmed = newCatName.trim();
     if (!trimmed) {
-      Alert.alert('Validation Error', 'Enter a category name.');
+      showAlert('Validation Error', 'Enter a category name.');
       return;
     }
     let parsedBudget: number | null = null;
     if (newCatBudget.trim()) {
       const b = Number(newCatBudget);
       if (!Number.isFinite(b) || b <= 0) {
-        Alert.alert('Invalid Budget', 'Budget must be a positive number.');
+        showAlert('Invalid Budget', 'Budget must be a positive number.');
         return;
       }
       parsedBudget = Math.round(b * 100) / 100;
@@ -306,7 +408,16 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
         budget: parsedBudget,
       });
       setLocalCategories((prev) => [...prev, created]);
-      setSelectedCategoryId(created.id);
+      if (activeSplitIndex !== null) {
+        setCategorySplits((prev) =>
+          prev.map((row, idx) =>
+            idx === activeSplitIndex ? { ...row, categoryId: created.id } : row
+          )
+        );
+      } else {
+        setSelectedCategoryId(created.id);
+      }
+      setActiveSplitIndex(null);
       setShowQuickCreate(false);
       setNewCatName('');
       setNewCatBudget('');
@@ -314,7 +425,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
       setCategoryPickerOpen(false);
       onCategoryCreated?.(created);
     } catch (err) {
-      Alert.alert('Error', extractErrorMessage(err));
+      showAlert('Error', extractErrorMessage(err));
     } finally {
       setCreatingCat(false);
     }
@@ -561,7 +672,62 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
     setSubmitting(true);
 
     try {
-      if (isEditing && initialExpense) {
+      if (categorySplitMode) {
+        const splitItems: ExpensePayload[] = [];
+        for (let i = 0; i < categorySplits.length; i += 1) {
+          const row = categorySplits[i];
+          const rowAmt = Number(row.amount);
+          if (!Number.isFinite(rowAmt) || rowAmt <= 0) {
+            setErrorMessage(
+              `Enter a valid positive amount for category split #${i + 1}.`
+            );
+            setSubmitting(false);
+            return;
+          }
+          const roundedAmt = Number(rowAmt.toFixed(2));
+          const rowDesc = row.description.trim() || trimmedDescription;
+          const itemPayload: ExpensePayload = {
+            householdId: household.id,
+            amount: roundedAmt,
+            description: rowDesc,
+            date: trimmedDate,
+            categoryId: row.categoryId,
+          };
+          if (enableContributors && payload.contributors) {
+            itemPayload.contributors = scaleContributorsForSplit(
+              payload.contributors,
+              parsedAmount,
+              roundedAmt
+            );
+          }
+          splitItems.push(itemPayload);
+        }
+
+        const totalSplitAmount = splitItems.reduce(
+          (sum, item) => sum + (item.amount ?? 0),
+          0
+        );
+        if (Math.abs(totalSplitAmount - parsedAmount) > 0.01) {
+          setErrorMessage(
+            `Category split amounts (₹${totalSplitAmount.toFixed(2)}) must equal total amount (₹${parsedAmount.toFixed(2)}).`
+          );
+          setSubmitting(false);
+          return;
+        }
+
+        const batchPayload = {
+          householdId: household.id,
+          date: trimmedDate,
+          description: trimmedDescription,
+          expenses: splitItems,
+        };
+
+        if (isEditing && initialExpense) {
+          await expensesApi.splitUpdate(initialExpense.id, batchPayload);
+        } else {
+          await expensesApi.createBatch(batchPayload);
+        }
+      } else if (isEditing && initialExpense) {
         await expensesApi.update(initialExpense.id, payload);
       } else {
         await expensesApi.create(payload);
@@ -576,7 +742,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
     } catch (error) {
       if (!isEditing && isNetworkError(error)) {
         await queueOfflineExpense(payload);
-        Alert.alert(
+        showAlert(
           'Saved Offline',
           'No network connection detected. Your expense has been queued and will sync when you are back online.'
         );
@@ -734,11 +900,162 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
           ) : null}
 
           <View style={styles.fieldGroup}>
-            <Text style={styles.label}>Category</Text>
+            <View style={styles.categoryLabelRow}>
+              <Text style={styles.label}>
+                {categorySplitMode ? 'Category Splits' : 'Category'}
+              </Text>
+              <TouchableOpacity
+                style={styles.splitTogglePill}
+                onPress={handleToggleCategorySplitMode}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.splitTogglePillText}>
+                  {categorySplitMode
+                    ? 'Single Category'
+                    : 'Split by Category'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {categorySplitMode ? (
+              <View style={styles.catSplitCard}>
+                {categorySplits.map((row, idx) => {
+                  const rowCat =
+                    localCategories.find((c) => c.id === row.categoryId) ?? null;
+                  return (
+                    <View key={row.key} style={styles.catSplitRow}>
+                      <View style={styles.catSplitTopRow}>
+                        <TouchableOpacity
+                          style={[styles.dropdownTrigger, styles.catSplitPicker]}
+                          onPress={() => {
+                            setActiveSplitIndex(idx);
+                            setCategorySearch('');
+                            setShowQuickCreate(false);
+                            setCategoryPickerOpen(true);
+                          }}
+                          activeOpacity={0.8}
+                        >
+                          <View style={styles.dropdownTriggerContent}>
+                            {rowCat ? (
+                              <>
+                                <View
+                                  style={[
+                                    styles.categoryDot,
+                                    {
+                                      backgroundColor:
+                                        rowCat.color || '#64748b',
+                                    },
+                                  ]}
+                                />
+                                <Text
+                                  style={styles.dropdownTriggerText}
+                                  numberOfLines={1}
+                                >
+                                  {rowCat.icon ? `${rowCat.icon} ` : ''}
+                                  {rowCat.name}
+                                </Text>
+                              </>
+                            ) : (
+                              <Text style={styles.dropdownPlaceholder}>
+                                Select category
+                              </Text>
+                            )}
+                          </View>
+                          <Text style={styles.dropdownChevron}>▾</Text>
+                        </TouchableOpacity>
+
+                        <TextInput
+                          style={styles.catSplitAmountInput}
+                          value={row.amount}
+                          onChangeText={(val) => {
+                            setCategorySplits((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, amount: val } : item
+                              )
+                            );
+                            setErrorMessage(null);
+                          }}
+                          placeholder="₹0"
+                          placeholderTextColor="#94a3b8"
+                          keyboardType="decimal-pad"
+                        />
+
+                        {categorySplits.length > 2 ? (
+                          <TouchableOpacity
+                            style={styles.catSplitRemoveBtn}
+                            onPress={() =>
+                              setCategorySplits((prev) =>
+                                prev.filter((_, i) => i !== idx)
+                              )
+                            }
+                          >
+                            <Text style={styles.catSplitRemoveText}>×</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                      <TextInput
+                        style={styles.catSplitDescInput}
+                        value={row.description}
+                        onChangeText={(val) =>
+                          setCategorySplits((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, description: val } : item
+                            )
+                          )
+                        }
+                        placeholder={`Label (optional, defaults to "${description || 'main description'}")`}
+                        placeholderTextColor="#94a3b8"
+                      />
+                    </View>
+                  );
+                })}
+
+                <View style={styles.catSplitFooter}>
+                  <Text
+                    style={[
+                      styles.catSplitSummary,
+                      Math.abs(categorySplitSum - (Number(amount) || 0)) <= 0.01 &&
+                      (Number(amount) || 0) > 0
+                        ? styles.catSplitBalanced
+                        : styles.catSplitUnbalanced,
+                    ]}
+                  >
+                    Allocated ₹{categorySplitSum.toFixed(2)} / ₹
+                    {(Number(amount) || 0).toFixed(2)}
+                  </Text>
+                  <View style={styles.catSplitActions}>
+                    <TouchableOpacity
+                      style={styles.catSplitHelperBtn}
+                      onPress={handleFillRemainder}
+                    >
+                      <Text style={styles.catSplitHelperText}>Fill Remainder</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.catSplitHelperBtn}
+                      onPress={() =>
+                        setCategorySplits((prev) => [
+                          ...prev,
+                          {
+                            key: `split-${Date.now()}-${prev.length + 1}`,
+                            categoryId: null,
+                            amount: '',
+                            description: '',
+                          },
+                        ])
+                      }
+                    >
+                      <Text style={styles.catSplitHelperText}>+ Add Row</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </View>
+            ) : (
             <TouchableOpacity
               style={styles.dropdownTrigger}
               onPress={() => {
+                setActiveSplitIndex(null);
                 setCategorySearch('');
+                setShowQuickCreate(false);
                 setCategoryPickerOpen(true);
               }}
               activeOpacity={0.8}
@@ -769,6 +1086,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
               </View>
               <Text style={styles.dropdownChevron}>▾</Text>
             </TouchableOpacity>
+            )}
 
             <Modal
               visible={categoryPickerOpen}
@@ -911,9 +1229,13 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                       </Text>
                     }
                     renderItem={({ item }) => {
+                      const currentTargetCatId =
+                        activeSplitIndex !== null
+                          ? categorySplits[activeSplitIndex]?.categoryId ?? null
+                          : selectedCategoryId;
                       const isSelected = item.isUncategorized
-                        ? selectedCategoryId === null
-                        : selectedCategoryId === item.id;
+                        ? currentTargetCatId === null
+                        : currentTargetCatId === item.id;
                       return (
                         <TouchableOpacity
                           style={[
@@ -921,9 +1243,19 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                             isSelected && styles.modalOptionRowSelected,
                           ]}
                           onPress={() => {
-                            setSelectedCategoryId(
-                              item.isUncategorized ? null : item.id
-                            );
+                            const nextId = item.isUncategorized ? null : item.id;
+                            if (activeSplitIndex !== null) {
+                              setCategorySplits((prev) =>
+                                prev.map((row, idx) =>
+                                  idx === activeSplitIndex
+                                    ? { ...row, categoryId: nextId }
+                                    : row
+                                )
+                              );
+                            } else {
+                              setSelectedCategoryId(nextId);
+                            }
+                            setActiveSplitIndex(null);
                             setCategoryPickerOpen(false);
                           }}
                           activeOpacity={0.75}
@@ -1455,6 +1787,111 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 14,
     fontWeight: '700',
+  },
+  categoryLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  splitTogglePill: {
+    backgroundColor: '#eef2ff',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  splitTogglePillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#4f46e5',
+  },
+  catSplitCard: {
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 12,
+    padding: 10,
+    gap: 10,
+  },
+  catSplitRow: {
+    gap: 6,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  catSplitTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  catSplitPicker: {
+    flex: 1,
+    height: 42,
+  },
+  catSplitAmountInput: {
+    width: 88,
+    height: 42,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0f172a',
+    textAlign: 'right',
+  },
+  catSplitRemoveBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#fef2f2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catSplitRemoveText: {
+    color: '#dc2626',
+    fontSize: 18,
+    fontWeight: '700',
+    lineHeight: 20,
+  },
+  catSplitDescInput: {
+    height: 36,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    fontSize: 13,
+    color: '#0f172a',
+  },
+  catSplitFooter: {
+    gap: 8,
+  },
+  catSplitSummary: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  catSplitBalanced: {
+    color: '#16a34a',
+  },
+  catSplitUnbalanced: {
+    color: '#dc2626',
+  },
+  catSplitActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  catSplitHelperBtn: {
+    backgroundColor: '#eef2ff',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  catSplitHelperText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#4f46e5',
   },
   submitButton: {
     backgroundColor: '#2563eb',

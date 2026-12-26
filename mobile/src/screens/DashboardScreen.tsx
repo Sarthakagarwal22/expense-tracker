@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DashboardSkeleton } from '../components/Skeleton';
 import {
   ActivityIndicator,
+  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -18,12 +20,15 @@ import {
   cacheStats,
   cacheSummary,
   dashboardApi,
+  expensesApi,
   getCachedStats,
   getCachedSummary,
 } from '../services/api';
+import { showAlert } from '../services/dialog';
 import type {
   DashboardStats,
   DashboardSummary,
+  Expense,
   Household,
   User,
 } from '../types';
@@ -34,6 +39,8 @@ export interface DashboardScreenProps {
   onOpenProfile: () => void;
   onOpenBudgets?: () => void;
   onOpenExpense: (expenseId: number) => void;
+  onEditExpense?: (expense: Expense) => void;
+  onExpenseDeleted?: () => void;
   onAddExpense: () => void;
   refreshKey?: number;
 }
@@ -63,6 +70,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onOpenProfile,
   onOpenBudgets,
   onOpenExpense,
+  onEditExpense,
+  onExpenseDeleted,
   onAddExpense,
   refreshKey = 0,
 }) => {
@@ -73,6 +82,26 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const [loading, setLoading] = useState<boolean>(Boolean(household));
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
+  const [deleting, setDeleting] = useState<boolean>(false);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await expensesApi.remove(deleteTarget.id);
+      setDeleteTarget(null);
+      if (onExpenseDeleted) {
+        onExpenseDeleted();
+      } else {
+        void loadDashboard(false);
+      }
+    } catch (err) {
+      showAlert('Delete Failed', getErrorMessage(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const dateRange = useMemo(
     () => getYearMonthDateRange(selectedYear, selectedMonth),
@@ -111,20 +140,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       const requestId = ++requestIdRef.current;
 
-      // Show locally cached dashboard data immediately while refreshing
-      if (statsCacheKey && summaryCacheKey && !isRefresh) {
-        const [cachedStats, cachedSummary] = await Promise.all([
-          getCachedStats(statsCacheKey),
-          getCachedSummary(summaryCacheKey),
-        ]);
-        if (isMountedRef.current && requestId === requestIdRef.current) {
-          if (cachedStats) setStats(cachedStats);
-          if (cachedSummary) setSummary(cachedSummary);
-        }
-      }
-
       if (isMountedRef.current) {
         setError(null);
+        setStats(null);
+        setSummary(null);
         if (isRefresh) {
           setRefreshing(true);
         } else {
@@ -154,6 +173,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       } catch (err) {
         if (!isMountedRef.current || requestId !== requestIdRef.current) {
           return;
+        }
+        // Only fall back to cached data if the network request actually fails
+        if (statsCacheKey && summaryCacheKey) {
+          const [cachedStats, cachedSummary] = await Promise.all([
+            getCachedStats(statsCacheKey),
+            getCachedSummary(summaryCacheKey),
+          ]);
+          if (isMountedRef.current && requestId === requestIdRef.current) {
+            if (cachedStats) setStats(cachedStats);
+            if (cachedSummary) setSummary(cachedSummary);
+          }
         }
         setError(getErrorMessage(err));
       } finally {
@@ -260,11 +290,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               Join or create a household to start tracking shared expenses.
             </Text>
           </View>
-        ) : loading && !stats ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color="#2563eb" />
-            <Text style={styles.loadingText}>Loading dashboard...</Text>
-          </View>
+        ) : loading || refreshing ? (
+          <DashboardSkeleton />
         ) : (
           <>
             <View style={styles.heroCard}>
@@ -353,6 +380,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     expense={item}
                     showContributors={household?.enable_contributors !== false}
                     onPress={() => onOpenExpense(item.id)}
+                    onEdit={onEditExpense}
+                    onDelete={(exp) => setDeleteTarget(exp)}
                   />
                 ))
               ) : (
@@ -381,11 +410,105 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <Text style={styles.fabLabel}>Add Expense</Text>
         </TouchableOpacity>
       ) : null}
+
+      <Modal
+        visible={deleteTarget !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+      >
+        <View style={styles.deleteBackdrop}>
+          <View style={styles.deleteCard}>
+            <Text style={styles.deleteTitle}>Delete Expense</Text>
+            <Text style={styles.deleteBody}>
+              Are you sure you want to delete &quot;{deleteTarget?.description}&quot; (₹
+              {Number(deleteTarget?.amount ?? 0).toFixed(2)})?
+            </Text>
+            <View style={styles.deleteActions}>
+              <TouchableOpacity
+                style={styles.deleteCancelBtn}
+                disabled={deleting}
+                onPress={() => setDeleteTarget(null)}
+              >
+                <Text style={styles.deleteCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.deleteConfirmBtn}
+                disabled={deleting}
+                onPress={() => void handleConfirmDelete()}
+              >
+                {deleting ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <Text style={styles.deleteConfirmText}>Delete</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
+  deleteBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  deleteCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 20,
+  },
+  deleteTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#0f172a',
+    marginBottom: 8,
+  },
+  deleteBody: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#475569',
+    marginBottom: 20,
+  },
+  deleteActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+  },
+  deleteCancelBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#f1f5f9',
+  },
+  deleteCancelText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  deleteConfirmBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#dc2626',
+    minWidth: 78,
+    alignItems: 'center',
+  },
+  deleteConfirmText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
   safeArea: {
     flex: 1,
     backgroundColor: '#f8fafc',

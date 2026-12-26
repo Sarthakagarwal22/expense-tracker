@@ -111,7 +111,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onTokenReceived }) => 
     setLoading(true);
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.location.href = getGoogleLoginUrl({ platform: 'web' });
+      window.location.href = getGoogleLoginUrl({
+        platform: 'web',
+        returnTo: window.location.origin,
+      });
       return;
     }
 

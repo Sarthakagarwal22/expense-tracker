@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
+import { ExpenseDetailSkeleton } from '../components/Skeleton';
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   RefreshControl,
   ScrollView,
@@ -15,6 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { expensesApi } from '../services/api';
+import { showAlert } from '../services/dialog';
 import type {
   Expense,
   ExpenseContributor,
@@ -158,6 +160,7 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
   const [contributorAmount, setContributorAmount] = useState<string>('');
   const [addingContributor, setAddingContributor] = useState<boolean>(false);
   const [deleting, setDeleting] = useState<boolean>(false);
+  const [deleteModalVisible, setDeleteModalVisible] = useState<boolean>(false);
 
   const isMountedRef = useRef(true);
   const requestIdRef = useRef(0);
@@ -174,6 +177,7 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
       const requestId = ++requestIdRef.current;
 
       if (isMountedRef.current) {
+        setExpense(null);
         if (isRefresh) {
           setRefreshing(true);
         } else {
@@ -332,15 +336,17 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
 
     try {
       await expensesApi.remove(expenseId);
+      setDeleteModalVisible(false);
       if (isMountedRef.current) {
         onDeleted();
       }
     } catch (error) {
       if (isMountedRef.current) {
         setDeleting(false);
+        setDeleteModalVisible(false);
         const message = extractErrorMessage(error, 'Failed to delete expense.');
         setActionError(message);
-        Alert.alert('Delete Failed', message);
+        showAlert('Delete Failed', message);
       }
     }
   };
@@ -350,29 +356,13 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
       return;
     }
 
-    Alert.alert(
-      'Delete Expense',
-      'Are you sure you want to delete this expense? This action cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void confirmDeleteExpense();
-          },
-        },
-      ]
-    );
+    setDeleteModalVisible(true);
   };
 
-  if (loading && !expense) {
+  if (loading || refreshing) {
     return (
       <SafeAreaView style={styles.safeArea} edges={['bottom', 'left', 'right']}>
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color="#2563eb" />
-          <Text style={styles.loadingText}>Loading expense...</Text>
-        </View>
+        <ExpenseDetailSkeleton />
       </SafeAreaView>
     );
   }
@@ -672,6 +662,47 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
           ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <Modal
+        visible={deleteModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!deleting) setDeleteModalVisible(false);
+        }}
+      >
+        <View style={styles.confirmBackdrop}>
+          <View style={styles.confirmCard}>
+            <Text style={styles.confirmTitle}>Delete Expense</Text>
+            <Text style={styles.confirmMessage}>
+              Are you sure you want to delete &quot;{expense.description}&quot; (
+              {formatCurrency(expense.amount)})? This action cannot be undone.
+            </Text>
+            <View style={styles.confirmActions}>
+              <TouchableOpacity
+                style={styles.confirmCancelBtn}
+                onPress={() => setDeleteModalVisible(false)}
+                disabled={deleting}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.confirmCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.confirmDeleteBtn, deleting && styles.buttonDisabled]}
+                onPress={() => void confirmDeleteExpense()}
+                disabled={deleting}
+                activeOpacity={0.8}
+              >
+                {deleting ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <Text style={styles.confirmDeleteText}>Delete</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -680,6 +711,62 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: '#f8fafc',
+  },
+  confirmBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  confirmCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  confirmTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#0f172a',
+    marginBottom: 8,
+  },
+  confirmMessage: {
+    fontSize: 14,
+    color: '#475569',
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  confirmCancelBtn: {
+    flex: 1,
+    backgroundColor: '#f1f5f9',
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  confirmCancelText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  confirmDeleteBtn: {
+    flex: 1,
+    backgroundColor: '#dc2626',
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  confirmDeleteText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#ffffff',
   },
   flex: {
     flex: 1,

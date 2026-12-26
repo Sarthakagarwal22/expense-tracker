@@ -18,6 +18,12 @@ import {
   getYearMonthDateRange,
 } from '../components/YearMonthFilter';
 import {
+  StatsCategorySkeleton,
+  StatsContributorsSkeleton,
+  StatsKpiSkeleton,
+  StatsTrendSkeleton,
+} from '../components/Skeleton';
+import {
   cacheStats,
   cacheSummary,
   dashboardApi,
@@ -145,13 +151,8 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
 
     const requestId = ++statsReqIdRef.current;
 
-    // Show locally cached stats immediately while refreshing in background
-    const cached = await getCachedStats(statsCacheKey);
-    if (isMountedRef.current && requestId === statsReqIdRef.current && cached) {
-      setStats(cached);
-    }
-
     if (isMountedRef.current && requestId === statsReqIdRef.current) {
+      setStats(null);
       setLoadingStats(true);
       setError(null);
     }
@@ -167,8 +168,13 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
       if (!isMountedRef.current || requestId !== statsReqIdRef.current) {
         return;
       }
-      if (!cached) {
-        setError(getErrorMessage(err));
+      const cached = await getCachedStats(statsCacheKey);
+      if (isMountedRef.current && requestId === statsReqIdRef.current) {
+        if (cached) {
+          setStats(cached);
+        } else {
+          setError(getErrorMessage(err));
+        }
       }
     } finally {
       if (isMountedRef.current && requestId === statsReqIdRef.current) {
@@ -186,13 +192,8 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
 
     const requestId = ++trendsReqIdRef.current;
 
-    // Show locally cached trends immediately while refreshing in background
-    const cached = await getCachedSummary(summaryCacheKey);
-    if (isMountedRef.current && requestId === trendsReqIdRef.current && cached) {
-      setSummary(cached);
-    }
-
     if (isMountedRef.current && requestId === trendsReqIdRef.current) {
+      setSummary(null);
       setLoadingTrends(true);
     }
 
@@ -208,7 +209,10 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
       setSummary(fresh);
       void cacheSummary(summaryCacheKey, fresh);
     } catch {
-      // Keep locally cached trends on transient failure
+      const cached = await getCachedSummary(summaryCacheKey);
+      if (isMountedRef.current && requestId === trendsReqIdRef.current && cached) {
+        setSummary(cached);
+      }
     } finally {
       if (isMountedRef.current && requestId === trendsReqIdRef.current) {
         setLoadingTrends(false);
@@ -351,37 +355,40 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
       >
         {error ? <Text style={styles.errorBanner}>{error}</Text> : null}
 
-        <View style={styles.kpiRow}>
-          <View style={styles.kpiCard}>
-            <Text style={styles.kpiLabel}>Total Spent</Text>
-            <Text style={styles.kpiValue} numberOfLines={1}>
-              {stats ? `₹${Number(stats.totalSpent).toFixed(2)}` : '—'}
-            </Text>
+        {loadingStats || refreshing ? (
+          <StatsKpiSkeleton />
+        ) : (
+          <View style={styles.kpiRow}>
+            <View style={styles.kpiCard}>
+              <Text style={styles.kpiLabel}>Total Spent</Text>
+              <Text style={styles.kpiValue} numberOfLines={1}>
+                {stats ? `₹${Number(stats.totalSpent).toFixed(2)}` : '—'}
+              </Text>
+            </View>
+            <View style={styles.kpiCard}>
+              <Text style={styles.kpiLabel}>Expenses</Text>
+              <Text style={styles.kpiValue}>
+                {stats ? stats.expenseCount : '—'}
+              </Text>
+            </View>
+            <View style={styles.kpiCard}>
+              <Text style={styles.kpiLabel}>Average</Text>
+              <Text style={styles.kpiValue} numberOfLines={1}>
+                {stats ? `₹${Number(stats.averageExpense).toFixed(2)}` : '—'}
+              </Text>
+            </View>
           </View>
-          <View style={styles.kpiCard}>
-            <Text style={styles.kpiLabel}>Expenses</Text>
-            <Text style={styles.kpiValue}>
-              {stats ? stats.expenseCount : '—'}
-            </Text>
-          </View>
-          <View style={styles.kpiCard}>
-            <Text style={styles.kpiLabel}>Average</Text>
-            <Text style={styles.kpiValue} numberOfLines={1}>
-              {stats ? `₹${Number(stats.averageExpense).toFixed(2)}` : '—'}
-            </Text>
-          </View>
-        </View>
+        )}
 
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
             <Text style={[styles.cardTitle, styles.noMargin]}>
               Category Breakdown
             </Text>
-            {loadingStats ? (
-              <ActivityIndicator size="small" color="#4f46e5" />
-            ) : null}
           </View>
-          {stats && stats.categoryBreakdown.length > 0 ? (
+          {loadingStats || refreshing ? (
+            <StatsCategorySkeleton />
+          ) : stats && stats.categoryBreakdown.length > 0 ? (
             <>
               <CategoryPieChart
                 data={stats.categoryBreakdown}
@@ -391,11 +398,6 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
                 {stats.categoryBreakdown.map(renderCategoryRow)}
               </View>
             </>
-          ) : loadingStats ? (
-            <View style={styles.inlineLoader}>
-              <ActivityIndicator size="small" color="#4f46e5" />
-              <Text style={styles.emptyText}>Loading categories...</Text>
-            </View>
           ) : (
             <Text style={styles.emptyText}>No expense</Text>
           )}
@@ -407,9 +409,6 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
               <Text style={[styles.cardTitle, styles.noMargin]}>
                 {period === 'monthly' ? '5-Month Trends' : '5-Week Trends'}
               </Text>
-              {loadingTrends ? (
-                <ActivityIndicator size="small" color="#4f46e5" />
-              ) : null}
             </View>
             <View style={styles.periodToggle}>
               <TouchableOpacity
@@ -462,7 +461,7 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
               <Text style={styles.windowNavText}>‹ Prev</Text>
             </TouchableOpacity>
             <Text style={styles.windowRangeLabel}>
-              {summary && summary.trends.length > 0
+              {!loadingTrends && !refreshing && summary && summary.trends.length > 0
                 ? `${summary.trends[0].label.replace(/\b(\d{2})(\d{2})\b$/, '$2')} – ${summary.trends[summary.trends.length - 1].label.replace(/\b(\d{2})(\d{2})\b$/, '$2')}`
                 : '—'}
             </Text>
@@ -486,13 +485,10 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
             </TouchableOpacity>
           </View>
 
-          {summary && summary.trends.length > 0 ? (
+          {loadingTrends || refreshing ? (
+            <StatsTrendSkeleton />
+          ) : summary && summary.trends.length > 0 ? (
             <SpendingBarChart trends={summary.trends} />
-          ) : loadingTrends ? (
-            <View style={styles.inlineLoader}>
-              <ActivityIndicator size="small" color="#4f46e5" />
-              <Text style={styles.emptyText}>Loading trends...</Text>
-            </View>
           ) : (
             <Text style={styles.emptyText}>No spending trends yet.</Text>
           )}
@@ -504,18 +500,12 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
               <Text style={[styles.cardTitle, styles.noMargin]}>
                 Member Contributions
               </Text>
-              {loadingStats ? (
-                <ActivityIndicator size="small" color="#4f46e5" />
-              ) : null}
             </View>
-            {stats && stats.userContributions.length > 0 ? (
+            {loadingStats || refreshing ? (
+              <StatsContributorsSkeleton />
+            ) : stats && stats.userContributions.length > 0 ? (
               <View style={styles.list}>
                 {stats.userContributions.map(renderContributorRow)}
-              </View>
-            ) : loadingStats ? (
-              <View style={styles.inlineLoader}>
-                <ActivityIndicator size="small" color="#4f46e5" />
-                <Text style={styles.emptyText}>Loading contributions...</Text>
               </View>
             ) : (
               <Text style={styles.emptyText}>No member contributions yet.</Text>

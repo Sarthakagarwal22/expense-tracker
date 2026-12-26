@@ -18,6 +18,7 @@ import {
   parseBankNotification,
   toExpensePrefill,
 } from '../services/notificationParser';
+import { showAlert } from '../services/dialog';
 import type { Category, ExpensePrefill, ParsedBankExpense } from '../types';
 
 export interface AutomationScreenProps {
@@ -68,13 +69,13 @@ export const AutomationScreen: React.FC<AutomationScreenProps> = ({
     try {
       const expenseId = await onAutoAddExpense(parsed);
       if (expenseId !== null) {
-        Alert.alert(
+        showAlert(
           'Auto-Added!',
           'A push notification was sent. Tap it to open the expense directly and edit it.'
         );
       }
     } catch {
-      Alert.alert(
+      showAlert(
         'Auto-Add Failed',
         'Could not save the expense right now. Check your connection and try again.'
       );

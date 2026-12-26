@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import {
   NavigationContainer,
   createNavigationContainerRef,
+  type LinkingOptions,
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -11,6 +12,34 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Linking from 'expo-linking';
 
 const PENDING_SMS_URL_KEY = 'expense_tracker_pending_sms_url';
+
+function isSmsUrl(url: string | null | undefined): boolean {
+  if (!url) {
+    return false;
+  }
+  if (/add-from-sms(?:[?#]|$)/i.test(url)) {
+    return true;
+  }
+  // React Navigation strips unrecognized paths like /add-from-sms to /
+  // while keeping the #sender=...&text=... hash fragment intact.
+  const hashIdx = url.indexOf('#');
+  if (hashIdx !== -1) {
+    const hashParams = new URLSearchParams(url.slice(hashIdx + 1));
+    return (
+      hashParams.has('text') &&
+      (hashParams.has('sender') || hashParams.get('mode') === 'review')
+    );
+  }
+  return false;
+}
+
+// Capture at module load before App/NavigationContainer mounts and rewrites the URL
+let initialWebSmsUrl: string | null =
+  Platform.OS === 'web' &&
+  typeof window !== 'undefined' &&
+  isSmsUrl(window.location.href)
+    ? window.location.href
+    : null;
 import { LoginScreen } from '../screens/LoginScreen';
 import { DashboardScreen } from '../screens/DashboardScreen';
 import { ExpensesScreen } from '../screens/ExpensesScreen';
@@ -31,8 +60,10 @@ import {
   sendAutoAddedExpenseNotification,
   subscribeToExpenseNotificationTaps,
 } from '../services/notifications';
+import { showAlert } from '../services/dialog';
 import type {
   Category,
+  ExpensePrefill,
   Household,
   MainTabParamList,
   ParsedBankExpense,
@@ -60,11 +91,62 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
+const linkingConfig: LinkingOptions<RootStackParamList> = {
+  prefixes: [
+    Linking.createURL('/'),
+    'expensetracker://',
+    ...(Platform.OS === 'web' && typeof window !== 'undefined'
+      ? [window.location.origin]
+      : []),
+  ],
+  config: {
+    screens: {
+      Login: 'login',
+      MainTabs: {
+        path: '',
+        screens: {
+          Dashboard: '',
+          Expenses: 'expenses',
+          Stats: 'stats',
+          Categories: 'budget',
+          Households: 'households',
+        },
+      },
+      Profile: 'profile',
+      Automation: 'automation',
+      AddExpense: 'expenses/new',
+      ExpenseDetail: {
+        path: 'expenses/:expenseId',
+        parse: {
+          expenseId: (value: string) => Number(value),
+        },
+        stringify: {
+          expenseId: (value: number) => String(value),
+        },
+      },
+    },
+  },
+};
+
 function renderTabIcon(icon: string) {
   return ({ focused }: { focused: boolean }) => (
     <Text style={[styles.tabIcon, focused && styles.tabIconFocused]}>
       {icon}
     </Text>
+  );
+}
+
+function renderHeaderBackButton(onPress: () => void) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      style={styles.headerBackButton}
+      accessibilityRole="button"
+      accessibilityLabel="Go back"
+      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+    >
+      <Text style={styles.headerBackIcon}>←</Text>
+    </TouchableOpacity>
   );
 }
 
@@ -93,6 +175,7 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
   const lastHandledSmsUrlRef = useRef<string | null>(null);
   const handledRefIdsRef = useRef<Set<string>>(new Set());
   const pendingExpenseIdRef = useRef<number | null>(null);
+  const pendingPrefillRef = useRef<ExpensePrefill | null>(null);
 
   const handleExpenseChanged = useCallback(() => {
     setRefreshKey((prev) => prev + 1);
@@ -108,6 +191,15 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
     }
   }, []);
 
+  const navigateToAddExpense = useCallback((prefill: ExpensePrefill) => {
+    if (navigationRef.isReady()) {
+      pendingPrefillRef.current = null;
+      navigationRef.navigate('AddExpense', { prefill });
+    } else {
+      pendingPrefillRef.current = prefill;
+    }
+  }, []);
+
   // Auto-saves a verified bank debit SMS and fires a local push notification
   // whose tap opens the created expense directly for review/editing.
   const autoAddParsedExpense = useCallback(
@@ -116,7 +208,7 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
         return null;
       }
       if (parsed.refId && handledRefIdsRef.current.has(parsed.refId)) {
-        Alert.alert(
+        showAlert(
           'Duplicate SMS Skipped',
           `Transaction ref ${parsed.refId} was already auto-added.`
         );
@@ -167,13 +259,13 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
   // e.g. expensetracker://add-from-sms?sender=JD-HDFCBK-S&text=Sent%20Rs.500%20to%20Zepto
   const handleIncomingSmsUrl = useCallback(
     async (url: string | null) => {
-      if (!url || !/add-from-sms(?:[?#]|$)/i.test(url)) {
+      if (!isSmsUrl(url) || !url) {
         return;
       }
 
-      // If logged out or without a household yet, save the SMS link so it is
-      // automatically processed as soon as the user signs back in.
-      if (!user || !household) {
+      // If logged out, without a household, or categories haven't loaded yet,
+      // save the SMS link so it is processed as soon as everything is ready.
+      if (!user || !household || categories.length === 0) {
         try {
           await AsyncStorage.setItem(PENDING_SMS_URL_KEY, url);
         } catch {
@@ -224,7 +316,7 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
       const parsed = parseBankNotification(text, categories, sender);
 
       if (!parsed.isTransaction || !parsed.isDebit || !parsed.amount) {
-        Alert.alert(
+        showAlert(
           parsed.senderTrust === 'UNTRUSTED'
             ? 'Blocked Untrusted Sender'
             : 'Notification Ignored',
@@ -243,31 +335,37 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
           return;
         } catch {
           // Offline or server error — fall back to prefilled AddExpense so nothing is lost
-          Alert.alert(
+          showAlert(
             'Saved as Draft',
             'Could not auto-add right now. Please review and save the expense.'
           );
         }
       }
 
-      if (navigationRef.isReady()) {
-        navigationRef.navigate('AddExpense', {
-          prefill: toExpensePrefill(parsed),
-        });
-      }
+      navigateToAddExpense(toExpensePrefill(parsed));
     },
-    [user, household, categories, autoAddParsedExpense, navigateToExpenseDetail]
+    [
+      user,
+      household,
+      categories,
+      autoAddParsedExpense,
+      navigateToExpenseDetail,
+      navigateToAddExpense,
+    ]
   );
 
   useEffect(() => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const checkWebUrl = () => {
-        if (/add-from-sms(?:[?#]|$)/i.test(window.location.href)) {
-          const fullUrl = window.location.href;
-          if (window.location.hash || window.location.search) {
+        const candidateUrl =
+          initialWebSmsUrl ||
+          (isSmsUrl(window.location.href) ? window.location.href : null);
+        if (candidateUrl) {
+          initialWebSmsUrl = null;
+          if (isSmsUrl(window.location.href) && (window.location.hash || window.location.search)) {
             window.history.replaceState({}, '', '/');
           }
-          void handleIncomingSmsUrl(fullUrl);
+          void handleIncomingSmsUrl(candidateUrl);
         }
       };
       checkWebUrl();
@@ -290,9 +388,9 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
     };
   }, [handleIncomingSmsUrl]);
 
-  // Replay any SMS link that arrived while the user was logged out
+  // Replay any SMS link that arrived while logged out or before categories loaded
   useEffect(() => {
-    if (!user || !household) {
+    if (!user || !household || categories.length === 0) {
       return;
     }
     AsyncStorage.getItem(PENDING_SMS_URL_KEY)
@@ -302,12 +400,19 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
         }
       })
       .catch(() => {});
-  }, [user, household, handleIncomingSmsUrl]);
+  }, [user, household, categories.length, handleIncomingSmsUrl]);
 
   return (
     <NavigationContainer
       ref={navigationRef}
+      linking={linkingConfig}
       onReady={() => {
+        if (pendingPrefillRef.current !== null && user && household) {
+          const prefill = pendingPrefillRef.current;
+          pendingPrefillRef.current = null;
+          navigationRef.navigate('AddExpense', { prefill });
+          return;
+        }
         if (pendingExpenseIdRef.current !== null && user && household) {
           const targetId = pendingExpenseIdRef.current;
           pendingExpenseIdRef.current = null;
@@ -370,6 +475,10 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
                         onOpenExpense={(expenseId) =>
                           navigation.navigate('ExpenseDetail', { expenseId })
                         }
+                        onEditExpense={(expense) =>
+                          navigation.navigate('AddExpense', { expense })
+                        }
+                        onExpenseDeleted={handleExpenseChanged}
                         onAddExpense={() => navigation.navigate('AddExpense')}
                         refreshKey={refreshKey}
                       />
@@ -389,6 +498,10 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
                         onOpenExpense={(expenseId) =>
                           navigation.navigate('ExpenseDetail', { expenseId })
                         }
+                        onEditExpense={(expense) =>
+                          navigation.navigate('AddExpense', { expense })
+                        }
+                        onExpenseDeleted={handleExpenseChanged}
                         onAddExpense={() => navigation.navigate('AddExpense')}
                         refreshKey={refreshKey}
                       />
@@ -459,7 +572,17 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
 
             <Stack.Screen
               name="Profile"
-              options={{ title: 'Profile' }}
+              options={({ navigation }) => ({
+                title: 'Profile',
+                headerLeft: () =>
+                  renderHeaderBackButton(() => {
+                    if (navigation.canGoBack()) {
+                      navigation.goBack();
+                    } else {
+                      navigation.navigate('MainTabs', { screen: 'Dashboard' });
+                    }
+                  }),
+              })}
             >
               {({ navigation }) => (
                 <ProfileScreen
@@ -473,7 +596,17 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
 
             <Stack.Screen
               name="Automation"
-              options={{ title: 'Expense Automation' }}
+              options={({ navigation }) => ({
+                title: 'Expense Automation',
+                headerLeft: () =>
+                  renderHeaderBackButton(() => {
+                    if (navigation.canGoBack()) {
+                      navigation.goBack();
+                    } else {
+                      navigation.navigate('Profile');
+                    }
+                  }),
+              })}
             >
               {({ navigation }) => (
                 <AutomationScreen
@@ -488,8 +621,16 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
 
             <Stack.Screen
               name="AddExpense"
-              options={({ route }) => ({
+              options={({ navigation, route }) => ({
                 title: route.params?.expense ? 'Edit Expense' : 'Add Expense',
+                headerLeft: () =>
+                  renderHeaderBackButton(() => {
+                    if (navigation.canGoBack()) {
+                      navigation.goBack();
+                    } else {
+                      navigation.navigate('MainTabs', { screen: 'Expenses' });
+                    }
+                  }),
               })}
               listeners={{
                 focus: () => {
@@ -511,7 +652,11 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
                     onCategoryCreated={() => void onRefreshCategories()}
                     onSaved={() => {
                       handleExpenseChanged();
-                      navigation.goBack();
+                      if (navigation.canGoBack()) {
+                        navigation.goBack();
+                      } else {
+                        navigation.navigate('MainTabs', { screen: 'Expenses' });
+                      }
                     }}
                   />
                 ) : (
@@ -526,7 +671,17 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
 
             <Stack.Screen
               name="ExpenseDetail"
-              options={{ title: 'Expense Detail' }}
+              options={({ navigation }) => ({
+                title: 'Expense Detail',
+                headerLeft: () =>
+                  renderHeaderBackButton(() => {
+                    if (navigation.canGoBack()) {
+                      navigation.goBack();
+                    } else {
+                      navigation.navigate('MainTabs', { screen: 'Expenses' });
+                    }
+                  }),
+              })}
               listeners={{
                 focus: () => {
                   void onEnsureMembersLoaded();
@@ -543,7 +698,11 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
                   }
                   onDeleted={() => {
                     handleExpenseChanged();
-                    navigation.goBack();
+                    if (navigation.canGoBack()) {
+                      navigation.goBack();
+                    } else {
+                      navigation.navigate('MainTabs', { screen: 'Expenses' });
+                    }
                   }}
                 />
               )}
@@ -572,6 +731,19 @@ const styles = StyleSheet.create({
   },
   tabIconFocused: {
     opacity: 1,
+  },
+  headerBackButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    marginRight: 4,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerBackIcon: {
+    fontSize: 22,
+    fontWeight: '600',
+    color: '#0f172a',
+    lineHeight: 24,
   },
   emptyFallback: {
     flex: 1,

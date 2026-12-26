@@ -1,12 +1,24 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import React, { useMemo, useRef } from 'react';
+import {
+  Animated,
+  PanResponder,
+  Platform,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { Expense } from '../types';
 
 export interface ExpenseCardProps {
   expense: Expense;
   onPress?: () => void;
+  onEdit?: (expense: Expense) => void;
+  onDelete?: (expense: Expense) => void;
   showContributors?: boolean;
 }
+
+const ACTION_BUTTON_WIDTH = 72;
 
 const ICON_FALLBACK_MAP: Record<string, string> = {
   utensils: '🍽️',
@@ -86,6 +98,8 @@ function getContributorsSummary(expense: Expense): string {
 export const ExpenseCard: React.FC<ExpenseCardProps> = ({
   expense,
   onPress,
+  onEdit,
+  onDelete,
   showContributors = true,
 }) => {
   const categoryColor = expense.category_color || '#64748b';
@@ -96,11 +110,80 @@ export const ExpenseCard: React.FC<ExpenseCardProps> = ({
   const badgeText = getCategoryBadgeText(expense.category_icon, expense.category_name);
   const formattedAmount = `₹${Number(expense.amount).toFixed(2)}`;
 
-  return (
+  const actionCount = (onEdit ? 1 : 0) + (onDelete ? 1 : 0);
+  const hasActions = actionCount > 0;
+  const maxReveal = actionCount * ACTION_BUTTON_WIDTH;
+
+  const translateX = useRef(new Animated.Value(0)).current;
+  const isOpenRef = useRef(false);
+  const dragStartOffsetRef = useRef(0);
+
+  const animateTo = (toValue: number) => {
+    isOpenRef.current = toValue < 0;
+    Animated.spring(translateX, {
+      toValue,
+      useNativeDriver: Platform.OS !== 'web',
+      bounciness: 0,
+      speed: 20,
+    }).start();
+  };
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_evt, gesture) => {
+          if (!hasActions) return false;
+          const absDx = Math.abs(gesture.dx);
+          const absDy = Math.abs(gesture.dy);
+          return absDx > 10 && absDx > absDy * 1.5;
+        },
+        onPanResponderGrant: () => {
+          dragStartOffsetRef.current = isOpenRef.current ? -maxReveal : 0;
+        },
+        onPanResponderMove: (_evt, gesture) => {
+          const next = Math.max(
+            -maxReveal,
+            Math.min(0, dragStartOffsetRef.current + gesture.dx)
+          );
+          translateX.setValue(next);
+        },
+        onPanResponderRelease: (_evt, gesture) => {
+          const finalX = dragStartOffsetRef.current + gesture.dx;
+          const shouldOpen =
+            gesture.vx < -0.4 ||
+            (gesture.vx <= 0.35 && finalX < -maxReveal * 0.4);
+          animateTo(shouldOpen ? -maxReveal : 0);
+        },
+        onPanResponderTerminate: () => {
+          animateTo(isOpenRef.current ? -maxReveal : 0);
+        },
+      }),
+    [hasActions, maxReveal]
+  );
+
+  const handleCardPress = () => {
+    if (isOpenRef.current) {
+      animateTo(0);
+      return;
+    }
+    onPress?.();
+  };
+
+  const handleEditPress = () => {
+    animateTo(0);
+    onEdit?.(expense);
+  };
+
+  const handleDeletePress = () => {
+    animateTo(0);
+    onDelete?.(expense);
+  };
+
+  const cardInner = (
     <TouchableOpacity
       style={styles.card}
-      onPress={onPress}
-      disabled={!onPress}
+      onPress={handleCardPress}
+      disabled={!onPress && !hasActions}
       activeOpacity={0.75}
       accessibilityRole={onPress ? 'button' : undefined}
     >
@@ -140,9 +223,88 @@ export const ExpenseCard: React.FC<ExpenseCardProps> = ({
       </View>
     </TouchableOpacity>
   );
+
+  if (!hasActions) {
+    return cardInner;
+  }
+
+  return (
+    <View style={styles.swipeContainer}>
+      <View style={[styles.actionsRow, { width: maxReveal }]}>
+        {onEdit ? (
+          <TouchableOpacity
+            style={[styles.actionBtn, styles.editActionBtn]}
+            onPress={handleEditPress}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${expense.description}`}
+          >
+            <Text style={styles.actionBtnText}>Edit</Text>
+          </TouchableOpacity>
+        ) : null}
+        {onDelete ? (
+          <TouchableOpacity
+            style={[styles.actionBtn, styles.deleteActionBtn]}
+            onPress={handleDeletePress}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete ${expense.description}`}
+          >
+            <Text style={styles.actionBtnText}>Delete</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
+      <Animated.View
+        style={[
+          styles.swipeForeground,
+          { transform: [{ translateX }] },
+        ]}
+        {...panResponder.panHandlers}
+      >
+        {cardInner}
+      </Animated.View>
+    </View>
+  );
 };
 
 const styles = StyleSheet.create({
+  swipeContainer: {
+    position: 'relative',
+    overflow: 'hidden',
+    borderRadius: 12,
+    marginBottom: 10,
+    backgroundColor: '#f1f5f9',
+  },
+  swipeForeground: {
+    backgroundColor: 'transparent',
+    ...(Platform.OS === 'web'
+      ? ({ touchAction: 'pan-y', userSelect: 'none' } as Record<string, string>)
+      : null),
+  },
+  actionsRow: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    right: 0,
+    flexDirection: 'row',
+  },
+  actionBtn: {
+    width: ACTION_BUTTON_WIDTH,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editActionBtn: {
+    backgroundColor: '#2563eb',
+  },
+  deleteActionBtn: {
+    backgroundColor: '#dc2626',
+  },
+  actionBtnText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
   card: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -150,7 +312,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    marginBottom: 10,
     shadowColor: '#0f172a',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.06,

@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { confirmAction } from '../services/dialog';
 import type { Household, User } from '../types';
 
 export interface ProfileScreenProps {
@@ -32,10 +33,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onLogout,
 }) => {
   const handleLogoutPress = () => {
-    Alert.alert('Logout', 'Are you sure you want to log out?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Logout', style: 'destructive', onPress: onLogout },
-    ]);
+    confirmAction({
+      title: 'Logout',
+      message: 'Are you sure you want to log out?',
+      confirmText: 'Logout',
+      destructive: true,
+      onConfirm: onLogout,
+    });
   };
 
   const platformLabel =

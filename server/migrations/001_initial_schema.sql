@@ -97,7 +97,7 @@ FROM (
     ('Shopping', '#ec4899', '🛍️'),
     ('Groceries', '#22c55e', '🛒'),
     ('Healthcare', '#14b8a6', '💊'),
-    ('Other', '#64748b', '📦')
+    ('Miscellaneous', '#64748b', '📦')
 ) AS v(name, color, icon)
 WHERE NOT EXISTS (
   SELECT 1

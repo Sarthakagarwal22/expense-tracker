@@ -196,9 +196,11 @@ export interface ParsedBankExpense {
   reason?: string;
 }
 
+import type { NavigatorScreenParams } from '@react-navigation/native';
+
 export type RootStackParamList = {
   Login: undefined;
-  MainTabs: undefined;
+  MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
   Profile: undefined;
   Automation: undefined;
   AddExpense: { expense?: Expense; prefill?: ExpensePrefill } | undefined;

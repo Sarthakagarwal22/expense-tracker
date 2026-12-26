@@ -200,6 +200,7 @@ export const CREDIT_PATTERNS: RegExp[] = [
  */
 export const DEBIT_VERBS: RegExp[] = [
   /\bdebited\b/i,
+  /\bdeducted\b/i,
   /\bwithdrawn\b/i,
   // SBI's account grammar: "Your A/C XXXXX910826 has a debit by transfer of Rs …"
   /\bdebit\s+by\s+transfer\b/i,
@@ -279,6 +280,7 @@ export const BALANCE_CLAUSE_PATTERNS: RegExp[] = [
 export const REF_PATTERNS: RegExp[] = [
   /\bref(?:erence)?\.?\s*(?:no|number)?\.?\s*:?\s*([A-Z]{0,5}\d{9,16})\b/i,
   /\butr\.?\s*(?:no|number)?\.?\s*:?\s*([A-Z]{0,5}\d{9,16})\b/i,
+  /\bumrn\.?\s*:?\s*([A-Z]{0,6}\d{9,18})\b/i,
 ];
 
 /**
@@ -298,7 +300,7 @@ export const MERCHANT_PATTERNS: RegExp[] = [
   // "at AMAZON on …", "to SWIGGY Refno …", "towards MACBOOK PRO." — stop at the
   // first trailing token (date / ref no.) or punctuation. Must START WITH A
   // LETTER: "at 12:33:12" is a clock, not a shop.
-  /\b(?:at|to|towards)\s+([A-Za-z][A-Za-z0-9 .&'-]{1,40}?)(?=\s+(?:on|dated|ref|refno|upi|avl)\b|[.;,:(\n]|$)/i,
+  /\b(?:at|to|towards)\s+([A-Za-z][A-Za-z0-9 .&'-]{1,40}?)(?=\s+(?:on|dated|ref|refno|upi|avl|umrn)\b|[.;,:(\n]|$)/i,
 ];
 
 /**

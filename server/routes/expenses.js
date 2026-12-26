@@ -7,6 +7,7 @@ const {
   parsePositiveInt,
   isValidDateString,
   validateExpensePayload,
+  validateBatchExpensesPayload,
   validateContributorPayload,
 } = require('../services/validation');
 
@@ -162,6 +163,23 @@ router.get(
 router.post(
   '/',
   asyncHandler(async (req, res) => {
+    const isBatch =
+      Array.isArray(req.body?.expenses) || Array.isArray(req.body?.splits);
+
+    if (isBatch) {
+      const { items } = validateBatchExpensesPayload(req.body, { isUpdate: false });
+      const uniqueHouseholdIds = new Set(items.map((i) => String(i.householdId)));
+      for (const hid of uniqueHouseholdIds) {
+        await ensureHouseholdMember(hid, req.user.id);
+      }
+
+      const expenses = await expenseModel.createExpensesBatch(items, req.user.id);
+      return res.status(201).json({
+        expenses,
+        expense: expenses[0] ?? null,
+      });
+    }
+
     const validated = validateExpensePayload(req.body);
     await ensureHouseholdMember(validated.householdId, req.user.id);
 
@@ -178,7 +196,31 @@ router.put(
   '/:id',
   asyncHandler(async (req, res) => {
     const id = parsePositiveInt(req.params.id, 'id');
-    await getAuthorizedExpense(id, req.user.id);
+    const existing = await getAuthorizedExpense(id, req.user.id);
+
+    const isBatch =
+      Array.isArray(req.body?.expenses) || Array.isArray(req.body?.splits);
+
+    if (isBatch) {
+      const { items } = validateBatchExpensesPayload(req.body, {
+        isUpdate: true,
+        fallbackHouseholdId: existing.household_id,
+      });
+
+      const expenses = await expenseModel.splitUpdateExpense(
+        id,
+        items,
+        req.user.id
+      );
+      if (!expenses) {
+        throw new AppError('Expense not found', 404);
+      }
+
+      return res.json({
+        expenses,
+        expense: expenses[0] ?? null,
+      });
+    }
 
     const validated = validateExpensePayload(req.body, { isUpdate: true });
     const expense = await expenseModel.updateExpense(id, validated);

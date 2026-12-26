@@ -70,6 +70,7 @@ export function getGoogleLoginUrl(options?: {
   platform?: 'mobile' | 'web';
   redirectUri?: string;
   nonce?: string;
+  returnTo?: string;
 }): string {
   const platform = options?.platform ?? 'mobile';
   const params = new URLSearchParams({ platform });
@@ -79,6 +80,8 @@ export function getGoogleLoginUrl(options?: {
     } else if (options?.redirectUri) {
       params.set('redirect_uri', options.redirectUri);
     }
+  } else if (options?.returnTo) {
+    params.set('return_to', options.returnTo);
   }
   return `${API_BASE_URL}/auth/google?${params.toString()}`;
 }
@@ -387,12 +390,41 @@ export const expensesApi = {
     return data.expense;
   },
 
+  async createBatch(payload: {
+    householdId: number;
+    date: string;
+    description?: string;
+    expenses: ExpensePayload[];
+  }): Promise<Expense[]> {
+    const { data } = await api.post<{ expenses: Expense[] }>(
+      '/expenses',
+      payload
+    );
+    return data.expenses ?? [];
+  },
+
   async update(id: number, payload: ExpensePayload): Promise<Expense> {
     const { data } = await api.put<{ expense: Expense }>(
       `/expenses/${id}`,
       payload
     );
     return data.expense;
+  },
+
+  async splitUpdate(
+    id: number,
+    payload: {
+      householdId: number;
+      date: string;
+      description?: string;
+      expenses: ExpensePayload[];
+    }
+  ): Promise<Expense[]> {
+    const { data } = await api.put<{ expenses: Expense[] }>(
+      `/expenses/${id}`,
+      payload
+    );
+    return data.expenses ?? [];
   },
 
   async remove(id: number): Promise<void> {
