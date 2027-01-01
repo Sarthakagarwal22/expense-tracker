@@ -80,7 +80,10 @@ function getProgressColor(percent: number): string {
 
 function formatCurrency(value: number): string {
   const num = Number(value) || 0;
-  return `₹${num.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const formatted = Math.abs(num).toLocaleString('en-IN', {
+    maximumFractionDigits: 2,
+  });
+  return num < 0 ? `-₹${formatted}` : `₹${formatted}`;
 }
 
 function getErrorMessage(error: unknown, fallback: string): string {

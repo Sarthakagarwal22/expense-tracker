@@ -29,6 +29,7 @@ import {
   syncPendingExpenses,
 } from '../services/api';
 import { showAlert } from '../services/dialog';
+import { formatSignedInr } from '../utils/formatCurrency';
 import type { Expense, Household } from '../types';
 
 export interface ExpensesScreenProps {
@@ -662,7 +663,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
                 </Text>
               </Text>
               <Text style={styles.monthSubtotal}>
-                ₹{section.subtotal.toFixed(2)}
+                {formatSignedInr(section.subtotal)}
               </Text>
             </View>
           )}
@@ -760,7 +761,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
                 {selectedIds.length === 1 ? 'Expense' : 'Expenses'}?
               </Text>
               <Text style={styles.deleteBody}>
-                Total: ₹{selectedTotalAmount.toFixed(2)}. This action cannot be
+                Total: {formatSignedInr(selectedTotalAmount)}. This action cannot be
                 undone.
               </Text>
               <View style={styles.deleteActions}>
@@ -799,8 +800,8 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
             <View style={styles.deleteCard}>
               <Text style={styles.deleteTitle}>Delete Expense</Text>
               <Text style={styles.deleteBody}>
-                Are you sure you want to delete &quot;{deleteTarget?.description}&quot; (₹
-                {Number(deleteTarget?.amount ?? 0).toFixed(2)})?
+                Are you sure you want to delete &quot;{deleteTarget?.description}&quot; (
+                {formatSignedInr(Number(deleteTarget?.amount ?? 0))})?
               </Text>
               <View style={styles.deleteActions}>
                 <TouchableOpacity

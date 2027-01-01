@@ -1,5 +1,6 @@
 import { Alert, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import { formatSignedInr } from '../utils/formatCurrency';
 
 export type NotificationPermissionStatus =
   | 'granted'
@@ -169,17 +170,18 @@ export async function initializeNotifications(): Promise<NotificationInitResult>
 export async function sendAutoAddedExpenseNotification(
   input: AutoAddedNotificationInput
 ): Promise<boolean> {
-  const safeDescription = input.description.trim() || 'Bank Expense';
-  const formattedAmount = Number.isFinite(input.amount)
-    ? input.amount.toFixed(2)
-    : '0.00';
+  const isRefund = Number(input.amount) < 0;
+  const safeDescription =
+    input.description.trim() || (isRefund ? 'Bank Refund' : 'Bank Expense');
+  const formattedAmount = formatSignedInr(input.amount);
   const categorySuffix = input.categoryName
     ? ` (${input.categoryName})`
     : '';
-  const bodyText = `₹${formattedAmount} · ${safeDescription}${categorySuffix} — Tap to view or edit`;
+  const title = isRefund ? 'Refund Auto-Added' : 'Expense Auto-Added';
+  const bodyText = `${formattedAmount} · ${safeDescription}${categorySuffix} — Tap to view or edit`;
 
   if (Platform.OS === 'web') {
-    return showWebNotification('Expense Auto-Added', {
+    return showWebNotification(title, {
       body: bodyText,
       tag: `expense-auto-added-${input.expenseId}`,
       data: {
@@ -193,7 +195,7 @@ export async function sendAutoAddedExpenseNotification(
   try {
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: 'Expense Auto-Added',
+        title,
         body: bodyText,
         sound: 'default',
         data: {
@@ -334,11 +336,12 @@ export function formatExpenseNotification(
   description: string,
   amount: number
 ): FormattedExpenseNotification {
-  const safeDescription = description.trim() || 'Shared expense';
-  const formattedAmount = Number.isFinite(amount) ? amount.toFixed(2) : '0.00';
+  const isRefund = Number(amount) < 0;
+  const safeDescription = description.trim() || (isRefund ? 'Refund' : 'Shared expense');
+  const formattedAmount = formatSignedInr(amount);
 
   return {
-    title: 'Household Expense Update',
-    message: `${safeDescription} — ₹${formattedAmount}`,
+    title: isRefund ? 'Household Refund Update' : 'Household Expense Update',
+    message: `${safeDescription} — ${formattedAmount}`,
   };
 }

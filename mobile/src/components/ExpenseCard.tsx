@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Expense } from '../types';
 import { getCategoryBadgeColors } from '../utils/badgeColors';
+import { formatSignedInr } from '../utils/formatCurrency';
 
 export interface ExpenseCardProps {
   expense: Expense;
@@ -115,7 +116,9 @@ export const ExpenseCard: React.FC<ExpenseCardProps> = ({
   const metaText = formattedDate ? `${categoryName} • ${formattedDate}` : categoryName;
   const contributorsSummary = getContributorsSummary(expense);
   const badgeText = getCategoryBadgeText(expense.category_icon, expense.category_name);
-  const formattedAmount = `₹${Number(expense.amount).toFixed(2)}`;
+  const numericAmount = Number(expense.amount);
+  const isRefund = numericAmount < 0;
+  const formattedAmount = formatSignedInr(numericAmount);
 
   const actionCount = selectable ? 0 : (onEdit ? 1 : 0) + (onDelete ? 1 : 0);
   const hasActions = actionCount > 0;
@@ -245,7 +248,10 @@ export const ExpenseCard: React.FC<ExpenseCardProps> = ({
       </View>
 
       <View style={styles.amountContainer}>
-        <Text style={styles.amount}>{formattedAmount}</Text>
+        <Text style={[styles.amount, isRefund && styles.refundAmount]}>
+          {formattedAmount}
+        </Text>
+        {isRefund ? <Text style={styles.refundTag}>Refund</Text> : null}
       </View>
     </TouchableOpacity>
   );
@@ -417,5 +423,16 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#f8fafc',
     textAlign: 'right',
+  },
+  refundAmount: {
+    color: '#4ade80',
+  },
+  refundTag: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#4ade80',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginTop: 2,
   },
 });

@@ -7,6 +7,7 @@ import {
 } from './api';
 import { parseBankNotification } from './notificationParser';
 import { sendAutoAddedExpenseNotification } from './notifications';
+import { formatSignedInr } from '../utils/formatCurrency';
 
 export const HEADLESS_SMS_TASK_NAME = 'BankSmsAutoAddTask';
 export const ACTIVE_CONTEXT_KEY = 'expense_tracker_active_context';
@@ -118,12 +119,19 @@ export async function headlessSmsTask(data?: HeadlessSmsTaskData): Promise<void>
   const categories = await getCachedCategories();
   const parsed = parseBankNotification(text, categories, sender);
 
-  // Silently ignore OTPs, promos, credits, reversals, upcoming pre-notices
-  if (!parsed.isTransaction || !parsed.isDebit || !parsed.amount) {
+  // Silently ignore OTPs, promos, non-refund credits, reversals, upcoming pre-notices
+  const isBookable =
+    parsed.isTransaction &&
+    (parsed.isDebit || parsed.isRefund) &&
+    parsed.amount !== null &&
+    parsed.amount !== 0;
+
+  if (!isBookable || parsed.amount === null) {
     return;
   }
 
-  const preview = `₹${parsed.amount.toFixed(2)} · ${parsed.description || 'Bank Expense'} (${parsed.suggestedCategoryName})`;
+  const fallbackDesc = parsed.isRefund ? 'Bank Refund' : 'Bank Expense';
+  const preview = `${formatSignedInr(parsed.amount)} · ${parsed.description || fallbackDesc} (${parsed.suggestedCategoryName})`;
 
   // Deduplicate by bank/UPI/UMRN refId across repeated notifications
   if (parsed.refId && (await hasSeenRef(parsed.refId))) {
@@ -145,7 +153,7 @@ export async function headlessSmsTask(data?: HeadlessSmsTaskData): Promise<void>
     const payload = {
       householdId: ctx.householdId,
       amount: parsed.amount,
-      description: parsed.description || 'Bank Expense',
+      description: parsed.description || fallbackDesc,
       date: parsed.date,
       categoryId: parsed.categoryId,
       ...(ctx.enableContributors

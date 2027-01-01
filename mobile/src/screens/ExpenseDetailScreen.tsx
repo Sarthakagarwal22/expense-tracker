@@ -20,6 +20,7 @@ import { expensesApi } from '../services/api';
 import { showAlert } from '../services/dialog';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { getCategoryBadgeColors } from '../utils/badgeColors';
+import { formatSignedInr } from '../utils/formatCurrency';
 import type {
   Expense,
   ExpenseContributor,
@@ -77,11 +78,7 @@ function getCategoryBadgeIcon(
 }
 
 function formatCurrency(value: number): string {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) {
-    return '₹0.00';
-  }
-  return `₹${numeric.toFixed(2)}`;
+  return formatSignedInr(value, 2);
 }
 
 function formatExpenseDate(dateValue: string): string {
@@ -304,6 +301,11 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
       return;
     }
 
+    const signedAmount =
+      expense && Number(expense.amount) < 0
+        ? -Math.abs(parsedAmount)
+        : parsedAmount;
+
     setActionError(null);
     setAddingContributor(true);
 
@@ -311,7 +313,7 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
       const updated = await expensesApi.addContributor(
         expenseId,
         selectedMemberId,
-        parsedAmount
+        signedAmount
       );
       if (isMountedRef.current) {
         setExpense(updated);
@@ -453,7 +455,19 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
               </Text>
             </View>
 
-            <Text style={styles.heroAmount}>{formatCurrency(expense.amount)}</Text>
+            <Text
+              style={[
+                styles.heroAmount,
+                Number(expense.amount) < 0 && { color: '#4ade80' },
+              ]}
+            >
+              {formatCurrency(expense.amount)}
+            </Text>
+            {Number(expense.amount) < 0 ? (
+              <View style={styles.refundHeroBadge}>
+                <Text style={styles.refundHeroBadgeText}>Refund</Text>
+              </View>
+            ) : null}
 
             <Text style={styles.description}>{expense.description}</Text>
 
@@ -869,6 +883,22 @@ const styles = StyleSheet.create({
     color: '#f8fafc',
     letterSpacing: -0.5,
     marginBottom: 8,
+  },
+  refundHeroBadge: {
+    backgroundColor: 'rgba(74, 222, 128, 0.14)',
+    borderColor: '#4ade80',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    marginBottom: 8,
+  },
+  refundHeroBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#4ade80',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
   description: {
     fontSize: 17,

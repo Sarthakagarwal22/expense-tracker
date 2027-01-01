@@ -170,6 +170,7 @@ export type SmsSenderTrust = 'BANK' | 'COMMERCIAL' | 'UNTRUSTED' | 'ABSENT';
 
 export type SmsKind =
   | 'debit'
+  | 'refund'
   | 'credit'
   | 'card_bill'
   | 'reversal'
@@ -180,6 +181,7 @@ export type SmsKind =
 export interface ParsedBankExpense {
   isTransaction: boolean;
   isDebit: boolean;
+  isRefund?: boolean;
   canAutoBook: boolean;
   smsKind: SmsKind;
   sender: string | null;

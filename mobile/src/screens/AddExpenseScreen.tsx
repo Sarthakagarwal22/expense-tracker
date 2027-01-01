@@ -214,7 +214,7 @@ function buildInitialSplits(
         selected: existingAmount !== undefined,
         amount:
           existingAmount !== undefined && Number.isFinite(existingAmount)
-            ? existingAmount.toFixed(2)
+            ? Math.abs(existingAmount).toFixed(2)
             : '',
       };
     }
@@ -285,14 +285,23 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
     return baseMembers;
   }, [household, currentUserId, initialExpense]);
 
+  const [isRefund, setIsRefund] = useState<boolean>(() => {
+    if (initialExpense) {
+      return Number(initialExpense.amount) < 0;
+    }
+    if (prefill?.amount !== undefined && Number.isFinite(prefill.amount)) {
+      return prefill.amount < 0;
+    }
+    return false;
+  });
   const [description, setDescription] = useState<string>(
     initialExpense?.description ?? prefill?.description ?? ''
   );
   const [amount, setAmount] = useState<string>(
     initialExpense
-      ? String(initialExpense.amount)
+      ? String(Math.abs(Number(initialExpense.amount)))
       : prefill?.amount !== undefined && Number.isFinite(prefill.amount)
-      ? String(prefill.amount)
+      ? String(Math.abs(prefill.amount))
       : ''
   );
   const [date, setDate] = useState<string>(
@@ -633,9 +642,11 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
     }
 
     const selectedMembers = members.filter((m) => splits[m.id]?.selected);
+    const sign = isRefund ? -1 : 1;
+    const signedTotal = sign * Number(parsedAmount.toFixed(2));
     const payload: ExpensePayload = {
       householdId: household.id,
-      amount: Number(parsedAmount.toFixed(2)),
+      amount: signedTotal,
       description: trimmedDescription,
       date: trimmedDate,
       categoryId: selectedCategoryId,
@@ -653,7 +664,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
         if (!raw && selectedMembers.length === 1) {
           contributors.push({
             user_id: member.id,
-            amount: Number(parsedAmount.toFixed(2)),
+            amount: signedTotal,
           });
           continue;
         }
@@ -667,11 +678,14 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
         }
         contributors.push({
           user_id: member.id,
-          amount: Number(memberAmount.toFixed(2)),
+          amount: sign * Number(memberAmount.toFixed(2)),
         });
       }
 
-      const contributorSum = contributors.reduce((sum, c) => sum + c.amount, 0);
+      const contributorSum = contributors.reduce(
+        (sum, c) => sum + Math.abs(c.amount),
+        0
+      );
       if (Math.abs(contributorSum - parsedAmount) > 0.01) {
         setErrorMessage(
           `Contributor splits (₹${contributorSum.toFixed(2)}) must equal total amount (₹${parsedAmount.toFixed(2)}).`
@@ -698,27 +712,30 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
             setSubmitting(false);
             return;
           }
-          const roundedAmt = Number(rowAmt.toFixed(2));
+          const roundedAbsAmt = Number(rowAmt.toFixed(2));
           const rowDesc = row.description.trim() || trimmedDescription;
           const itemPayload: ExpensePayload = {
             householdId: household.id,
-            amount: roundedAmt,
+            amount: sign * roundedAbsAmt,
             description: rowDesc,
             date: trimmedDate,
             categoryId: row.categoryId,
           };
           if (enableContributors && payload.contributors) {
             itemPayload.contributors = scaleContributorsForSplit(
-              payload.contributors,
+              payload.contributors.map((c) => ({
+                user_id: c.user_id,
+                amount: Math.abs(c.amount),
+              })),
               parsedAmount,
-              roundedAmt
-            );
+              roundedAbsAmt
+            ).map((c) => ({ user_id: c.user_id, amount: sign * c.amount }));
           }
           splitItems.push(itemPayload);
         }
 
         const totalSplitAmount = splitItems.reduce(
-          (sum, item) => sum + (item.amount ?? 0),
+          (sum, item) => sum + Math.abs(item.amount ?? 0),
           0
         );
         if (Math.abs(totalSplitAmount - parsedAmount) > 0.01) {
@@ -749,7 +766,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
 
       const notification = formatExpenseNotification(
         trimmedDescription,
-        parsedAmount
+        signedTotal
       );
       notifyExpenseUpdate(notification.title, notification.message);
       onSaved();
@@ -819,9 +836,56 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
         >
           <View style={styles.header}>
             <Text style={styles.title}>
-              {isEditing ? 'Edit Expense' : 'Add Expense'}
+              {isEditing
+                ? isRefund
+                  ? 'Edit Refund'
+                  : 'Edit Expense'
+                : isRefund
+                ? 'Add Refund'
+                : 'Add Expense'}
             </Text>
             <Text style={styles.subtitle}>{household.name}</Text>
+          </View>
+
+          <View style={styles.typeToggleRow}>
+            <TouchableOpacity
+              style={[
+                styles.typeToggleBtn,
+                !isRefund && styles.typeToggleBtnExpenseActive,
+              ]}
+              onPress={() => setIsRefund(false)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityState={{ selected: !isRefund }}
+            >
+              <Text
+                style={[
+                  styles.typeToggleText,
+                  !isRefund && styles.typeToggleTextActive,
+                ]}
+              >
+                Expense
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.typeToggleBtn,
+                isRefund && styles.typeToggleBtnRefundActive,
+              ]}
+              onPress={() => setIsRefund(true)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isRefund }}
+            >
+              <Text
+                style={[
+                  styles.typeToggleText,
+                  isRefund && styles.typeToggleTextRefundActive,
+                ]}
+              >
+                Refund (−)
+              </Text>
+            </TouchableOpacity>
           </View>
 
           {!isEditing && prefill?.sourceNote ? (
@@ -1456,22 +1520,37 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
           </View>
           ) : null}
 
-          <TouchableOpacity
+            <TouchableOpacity
             style={[
               styles.submitButton,
+              isRefund && styles.submitButtonRefund,
               submitting && styles.submitButtonDisabled,
             ]}
             onPress={() => void handleSubmit()}
             disabled={submitting}
             activeOpacity={0.85}
             accessibilityRole="button"
-            accessibilityLabel={isEditing ? 'Update Expense' : 'Save Expense'}
+            accessibilityLabel={
+              isEditing
+                ? isRefund
+                  ? 'Update Refund'
+                  : 'Update Expense'
+                : isRefund
+                ? 'Save Refund'
+                : 'Save Expense'
+            }
           >
             {submitting ? (
               <ActivityIndicator size="small" color="#ffffff" />
             ) : (
               <Text style={styles.submitButtonText}>
-                {isEditing ? 'Update Expense' : 'Save Expense'}
+                {isEditing
+                  ? isRefund
+                    ? 'Update Refund'
+                    : 'Update Expense'
+                  : isRefund
+                  ? 'Save Refund'
+                  : 'Save Expense'}
               </Text>
             )}
           </TouchableOpacity>
@@ -1498,7 +1577,46 @@ const styles = StyleSheet.create({
     paddingBottom: 36,
   },
   header: {
-    marginBottom: 16,
+    marginBottom: 14,
+  },
+  typeToggleRow: {
+    flexDirection: 'row',
+    backgroundColor: '#111827',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#1e293b',
+    padding: 4,
+    marginBottom: 14,
+    gap: 6,
+  },
+  typeToggleBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  typeToggleBtnExpenseActive: {
+    backgroundColor: '#312e81',
+  },
+  typeToggleBtnRefundActive: {
+    backgroundColor: 'rgba(22, 163, 74, 0.22)',
+    borderWidth: 1,
+    borderColor: '#4ade80',
+  },
+  typeToggleText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#94a3b8',
+  },
+  typeToggleTextActive: {
+    color: '#e0e7ff',
+  },
+  typeToggleTextRefundActive: {
+    color: '#4ade80',
+  },
+  submitButtonRefund: {
+    backgroundColor: '#16a34a',
   },
   title: {
     fontSize: 24,

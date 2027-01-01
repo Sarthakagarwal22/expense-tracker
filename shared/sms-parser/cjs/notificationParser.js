@@ -395,13 +395,13 @@ function extractDate(text) {
     }
     return getTodayIso();
 }
-function titleCaseMerchant(raw) {
+function titleCaseMerchant(raw, fallback = 'Bank Expense') {
     const cleaned = raw
         .replace(/\s+/g, ' ')
         .replace(/^[-:./\s]+|[-:./\s]+$/g, '')
         .trim();
     if (!cleaned) {
-        return 'Bank Expense';
+        return fallback;
     }
     return cleaned
         .split(' ')
@@ -412,9 +412,9 @@ function titleCaseMerchant(raw) {
     })
         .join(' ');
 }
-function formatMerchant(merchantRaw) {
+function formatMerchant(merchantRaw, fallback = 'Bank Expense') {
     if (!merchantRaw) {
-        return 'Bank Expense';
+        return fallback;
     }
     let candidate = merchantRaw.trim();
     // Clean slash-delimited Info payloads like "UPI/P2M/123456/SWIGGY"
@@ -425,9 +425,9 @@ function formatMerchant(merchantRaw) {
     candidate = candidate.replace(/[._-]+/g, ' ').trim();
     if (candidate.length < 2 ||
         /^(your|the|a\/c|account|bank|card)$/i.test(candidate)) {
-        return 'Bank Expense';
+        return fallback;
     }
-    return titleCaseMerchant(candidate);
+    return titleCaseMerchant(candidate, fallback);
 }
 function extractAccountHint(text) {
     const match = /\b(?:a\/c|acct|account|card)\s*(?:no\.?\s*)?(?:ending\s*(?:with\s*)?)?([x*]+\d{3,4}|\d{4})\b/i.exec(text);
@@ -615,10 +615,44 @@ function parseBankNotification(rawText, categories = [], sender) {
     const smsResult = (0, omoi_1.classifySms)(text);
     const date = extractDate(text);
     const accountHint = extractAccountHint(text);
+    if (smsResult.kind === 'refund') {
+        const amount = -(smsResult.parsed.amountCents / 100);
+        const rawDescription = formatMerchant(smsResult.parsed.merchantRaw, 'Bank Refund');
+        const classification = classifyExpense(rawDescription, text, categories);
+        const baseName = classification.displayName || rawDescription;
+        const description = /\brefund\b/i.test(baseName)
+            ? baseName
+            : `${baseName} (Refund)`;
+        const canAutoBook = exports.ALLOW_PERSONAL_SENDERS_FOR_TESTING || (0, omoi_1.canBook)(senderTrust);
+        return {
+            isTransaction: true,
+            isDebit: false,
+            isRefund: true,
+            canAutoBook,
+            smsKind: 'refund',
+            sender: normalizedSender,
+            senderTrust,
+            refId: smsResult.parsed.refId,
+            amount,
+            description,
+            date,
+            accountHint,
+            suggestedCategoryName: classification.suggestedCategoryName,
+            categoryId: classification.categoryId,
+            confidence: classification.confidence,
+            rawText: text,
+            reason: canAutoBook
+                ? undefined
+                : senderTrust === 'COMMERCIAL'
+                    ? 'Non-bank DLT sender — review refund before saving.'
+                    : 'No bank sender header provided — review refund before saving.',
+        };
+    }
     if (smsResult.kind !== 'debit') {
         return {
             isTransaction: smsResult.kind === 'credit' || smsResult.kind === 'reversal',
             isDebit: false,
+            isRefund: false,
             canAutoBook: false,
             smsKind: smsResult.kind,
             sender: normalizedSender,
@@ -645,6 +679,7 @@ function parseBankNotification(rawText, categories = [], sender) {
     return {
         isTransaction: true,
         isDebit: true,
+        isRefund: false,
         canAutoBook,
         smsKind: 'debit',
         sender: normalizedSender,

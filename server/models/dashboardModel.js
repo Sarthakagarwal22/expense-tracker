@@ -44,7 +44,7 @@ function buildExpenseFilter(householdId, { startDate, endDate } = {}) {
  * @returns {number}
  */
 function calculatePercentage(part, total) {
-  if (!total || total <= 0) return 0;
+  if (!total || total <= 0 || !part || part <= 0) return 0;
   return Number(((part / total) * 100).toFixed(2));
 }
 

@@ -75,6 +75,35 @@ const parsePositiveAmount = (value, fieldName = 'amount') => {
 };
 
 /**
+ * Parses a non-zero monetary amount (positive for expenses, negative for refunds)
+ * and rounds it to 2 decimal places.
+ */
+const parseNonZeroAmount = (value, fieldName = 'amount') => {
+  let num = NaN;
+
+  if (typeof value === 'number') {
+    num = value;
+  } else if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed !== '' && /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) {
+      num = Number(trimmed);
+    }
+  }
+
+  if (!Number.isFinite(num) || num === 0) {
+    throw new AppError(`${fieldName} must be a non-zero number`, 400);
+  }
+
+  const sign = num < 0 ? -1 : 1;
+  const absRounded = Math.round((Math.abs(num) + Number.EPSILON) * 100) / 100;
+  if (absRounded <= 0) {
+    throw new AppError(`${fieldName} must not be 0`, 400);
+  }
+
+  return sign * absRounded;
+};
+
+/**
  * Checks whether a string matches YYYY-MM-DD and represents a real calendar date.
  */
 const isValidDateString = (value) => {
@@ -140,7 +169,7 @@ const validateContributorsList = (contributors, errors) => {
     }
 
     try {
-      amount = parsePositiveAmount(entry.amount, `contributors[${index}].amount`);
+      amount = parseNonZeroAmount(entry.amount, `contributors[${index}].amount`);
     } catch (err) {
       errors.push(err.message);
     }
@@ -180,7 +209,7 @@ const validateExpensePayload = (body, { isUpdate = false } = {}) => {
     errors.push('amount is required');
   } else if (body.amount !== undefined) {
     try {
-      normalized.amount = parsePositiveAmount(body.amount, 'amount');
+      normalized.amount = parseNonZeroAmount(body.amount, 'amount');
     } catch (err) {
       errors.push(err.message);
     }
@@ -224,6 +253,24 @@ const validateExpensePayload = (body, { isUpdate = false } = {}) => {
     normalized.contributors = validateContributorsList(body.contributors, errors);
   }
 
+  if (
+    normalized.amount !== undefined &&
+    Array.isArray(normalized.contributors) &&
+    normalized.contributors.length > 0
+  ) {
+    const expectedSign = Math.sign(normalized.amount);
+    const hasMismatch = normalized.contributors.some(
+      (c) => Math.sign(c.amount) !== expectedSign
+    );
+    if (hasMismatch) {
+      errors.push(
+        expectedSign < 0
+          ? 'All contributor amounts must be negative for a refund'
+          : 'All contributor amounts must be positive for an expense'
+      );
+    }
+  }
+
   assertNoErrors(errors);
   return normalized;
 };
@@ -249,7 +296,7 @@ const validateContributorPayload = (body) => {
   }
 
   try {
-    amount = parsePositiveAmount(body.amount, 'amount');
+    amount = parseNonZeroAmount(body.amount, 'amount');
   } catch (err) {
     errors.push(err.message);
   }
@@ -455,6 +502,7 @@ const validateBatchExpensesPayload = (body, { isUpdate = false, fallbackHousehol
 module.exports = {
   parsePositiveInt,
   parsePositiveAmount,
+  parseNonZeroAmount,
   isValidDateString,
   isValidHexColor,
   isValidEmail,

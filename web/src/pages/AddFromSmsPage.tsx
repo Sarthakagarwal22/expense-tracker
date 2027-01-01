@@ -186,7 +186,7 @@ export function AddFromSmsPage({
     if (
       didAutoSaveRef.current ||
       !parsed ||
-      !parsed.isDebit ||
+      (!parsed.isDebit && !parsed.isRefund) ||
       !parsed.amount ||
       !parsed.canAutoBook ||
       !household ||
@@ -286,7 +286,7 @@ export function AddFromSmsPage({
             </Link>
           </div>
         </div>
-      ) : !parsed.isDebit || !parsed.amount ? (
+      ) : (!parsed.isDebit && !parsed.isRefund) || !parsed.amount ? (
         <div className="card">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
             <ShieldAlert size={20} color="var(--danger)" />
@@ -295,7 +295,7 @@ export function AddFromSmsPage({
             </h2>
           </div>
           <p style={{ color: 'var(--text-muted)', margin: '0 0 16px' }}>
-            {parsed.reason || 'Could not detect a debit expense in this message.'}
+            {parsed.reason || 'Could not detect a debit or refund transaction in this message.'}
           </p>
           <Link to="/" className="btn btn-secondary btn-sm">
             Back to Dashboard
@@ -304,10 +304,10 @@ export function AddFromSmsPage({
       ) : (
         <div className="card">
           <h2 className="card-title" style={{ marginBottom: 10 }}>
-            {saving ? 'Saving expense...' : 'Review Detected Expense'}
+            {saving ? 'Saving...' : parsed.isRefund ? 'Review Detected Refund' : 'Review Detected Expense'}
           </h2>
-          <div style={{ fontSize: 24, fontWeight: 700 }}>
-            ₹{parsed.amount.toFixed(2)} · {parsed.description}
+          <div style={{ fontSize: 24, fontWeight: 700, color: parsed.isRefund ? '#4ade80' : undefined }}>
+            {parsed.amount < 0 ? `-₹${Math.abs(parsed.amount).toFixed(2)}` : `₹${parsed.amount.toFixed(2)}`} · {parsed.description}
           </div>
           <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>
             {parsed.date} · {parsed.suggestedCategoryName} · Sender: {parsed.senderTrust}

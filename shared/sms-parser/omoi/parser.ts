@@ -92,7 +92,8 @@ export const SMS_BODY_MAX_CHARS = 4000;
 
 export type SmsClass =
   | { kind: 'debit'; parsed: ParsedDebit & { refId: string | null } }
-  | { kind: 'credit' } // credited / refunded / received — counted, not booked
+  | { kind: 'refund'; parsed: ParsedDebit & { refId: string | null } }
+  | { kind: 'credit' } // credited / received (non-refund) — counted, not booked
   | { kind: 'card_bill'; bill: CardBill } // parsed, not booked (double-count)
   // A debit that came back. `refId` is the ONLY key the reversal probe matches
   // on — amount alone flags an unrelated expense of the same rupee value.
@@ -107,9 +108,10 @@ export type SmsClass =
  * does exactly that. An OTP message BINDS the word to a code.
  */
 export const OTP_PATTERNS: RegExp[] = [
-  /\b\d{3,8}\s+is\s+(?:the\s+|your\s+|an?\s+)?(?:otp|one[- ]time\s+password|verification\s+code)\b/i,
-  /\b(?:otp|one[- ]time\s+password|verification\s+code)\b[^\n]{0,60}?(?:\bis\b|:)\s*\d{3,8}\b/i,
-  /\b(?:use|enter)\s+(?:otp|one[- ]time\s+password)\s*:?\s*\d{3,8}\b/i,
+  /\b\d{3,8}\s+is\s+(?:[A-Za-z0-9'-]+\s+){0,4}(?:otp|one[- ]time\s+password|verification\s+code)\b/i,
+  /\b(?:otp|one[- ]time\s+password|verification\s+code)\b[^\n]{0,100}?(?:\bis\b|:)\s*\d{3,8}\b/i,
+  /\b(?:use|enter)\s+(?:the\s+|your\s+|this\s+)?(?:otp|one[- ]time\s+password)\s*:?\s*\d{3,8}\b/i,
+  /\botp\s+(?:is\s+)?valid\s+for\s+\d+\s*(?:min|mins|minute|minutes|sec|secs|second|seconds|hr|hrs)\b/i,
 ];
 
 /**
@@ -159,6 +161,15 @@ export const DUE_DATE_PATTERNS: RegExp[] = [
 
 /** (4) The debit came back. */
 export const REVERSAL_PATTERNS: RegExp[] = [/\brevers(?:ed|al)\b/i];
+
+/** Explicit refund markers (distinguished from salary/general credits). */
+export const REFUND_PATTERNS: RegExp[] = [/\brefund(?:ed)?\b/i];
+
+/** Future-tense refund promises that have not settled yet. */
+export const FUTURE_REFUND_PATTERNS: RegExp[] = [
+  /\b(?:will|would|shall)\s+be\s+(?:refunded|credited)\b/i,
+  /\brefund\b[^\n]{0,80}\b(?:will|would|shall)\s+be\s+(?:processed|initiated|credited|completed)\b/i,
+];
 
 /**
  * (5) A debit that has NOT happened yet — EMI / SIP / autopay pre-notices.
@@ -400,11 +411,28 @@ function amountCentsOf(text: string): number | null {
  * "We would like to inform you that Rs. 1284.35 …", which booked the merchant as
  * "inform you that Rs" until this anchor existed.
  */
+export const REFUND_MERCHANT_PATTERNS: RegExp[] = [
+  /\bfrom\s+(?:VPA\s+)?([A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z][A-Za-z0-9.]*)/i,
+  /\bInfo\b\s*[:\-]\s*([^.;\n]+)/i,
+  /\bfrom\s+([A-Za-z][A-Za-z0-9 .&'-]{1,40}?)(?=\s+(?:on|dated|ref|refno|upi|avl|umrn|for|against)\b|[.;,:(\n]|$)/i,
+  /\b(?:at|towards)\s+([A-Za-z][A-Za-z0-9 .&'-]{1,40}?)(?=\s+(?:on|dated|ref|refno|upi|avl|umrn|for|against)\b|[.;,:(\n]|$)/i,
+];
+
 function merchantOf(fullText: string, amountIndex: number): string | null {
   const text = fullText.slice(amountIndex);
   const merchant = firstMatch(MERCHANT_PATTERNS, text);
   if (!merchant) return null;
   // A VPA carries its handle ("swiggy@ybl"); the local part is the merchant.
+  const cleaned = (
+    merchant.includes('@') ? merchant.split('@')[0] : merchant
+  ).trim();
+  return cleaned || null;
+}
+
+function refundMerchantOf(fullText: string, amountIndex: number): string | null {
+  const text = fullText.slice(amountIndex);
+  const merchant = firstMatch(REFUND_MERCHANT_PATTERNS, text);
+  if (!merchant) return null;
   const cleaned = (
     merchant.includes('@') ? merchant.split('@')[0] : merchant
   ).trim();
@@ -457,7 +485,29 @@ export function classifySms(body: string): SmsClass {
   if (!isDebitDirection && any(UPCOMING_PATTERNS, text))
     return { kind: 'upcoming' };
 
-  // 6. Incoming money — only when nothing settles the direction as outgoing.
+  // 6a. Explicit refund — credited back by a merchant (not salary/general income).
+  // Kept separate from future-tense promises ("will be refunded") and generic credits.
+  if (!isDebitDirection && any(REFUND_PATTERNS, text)) {
+    if (any(FUTURE_REFUND_PATTERNS, text)) {
+      return { kind: 'upcoming' };
+    }
+    const refundAmount = amountAt(text);
+    if (refundAmount !== null && refundAmount.cents > AMOUNT_CAP_CENTS) {
+      return { kind: 'financial_unparsed' };
+    }
+    if (refundAmount !== null) {
+      return {
+        kind: 'refund',
+        parsed: {
+          amountCents: refundAmount.cents,
+          merchantRaw: refundMerchantOf(text, refundAmount.index),
+          refId: firstMatch(REF_PATTERNS, text),
+        },
+      };
+    }
+  }
+
+  // 6b. Incoming money — only when nothing settles the direction as outgoing or refund.
   if (!isDebitDirection && any(CREDIT_PATTERNS, text))
     return { kind: 'credit' };
 

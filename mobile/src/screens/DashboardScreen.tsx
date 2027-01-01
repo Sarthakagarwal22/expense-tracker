@@ -28,6 +28,7 @@ import {
   getCachedSummary,
 } from '../services/api';
 import { showAlert } from '../services/dialog';
+import { formatSignedInr } from '../utils/formatCurrency';
 import type {
   DashboardStats,
   DashboardSummary,
@@ -308,7 +309,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               <View style={styles.heroAmountRow}>
                 <Text style={styles.heroAmount}>
                   {showTotalSpending
-                    ? `₹${stats ? stats.totalSpent.toFixed(2) : '0.00'}`
+                    ? formatSignedInr(stats ? stats.totalSpent : 0)
                     : '₹••••••'}
                 </Text>
                 <TouchableOpacity
@@ -451,8 +452,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <View style={styles.deleteCard}>
             <Text style={styles.deleteTitle}>Delete Expense</Text>
             <Text style={styles.deleteBody}>
-              Are you sure you want to delete &quot;{deleteTarget?.description}&quot; (₹
-              {Number(deleteTarget?.amount ?? 0).toFixed(2)})?
+              Are you sure you want to delete &quot;{deleteTarget?.description}&quot; (
+              {formatSignedInr(Number(deleteTarget?.amount ?? 0))})?
             </Text>
             <View style={styles.deleteActions}>
               <TouchableOpacity

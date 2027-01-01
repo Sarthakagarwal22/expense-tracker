@@ -58,12 +58,18 @@ const handleFromSms = asyncHandler(async (req, res) => {
   const categories = await categoryModel.listCategories(resolved.household_id);
   const parsed = parseBankNotification(text, categories, sender);
 
-  if (!parsed.isTransaction || !parsed.isDebit || !parsed.amount) {
+  const isBookable =
+    parsed.isTransaction &&
+    (parsed.isDebit || parsed.isRefund) &&
+    parsed.amount !== null &&
+    parsed.amount !== 0;
+
+  if (!isBookable) {
     return res.status(200).json({
       created: false,
       skipped: true,
       smsKind: parsed.smsKind,
-      reason: parsed.reason || 'Not a completed debit transaction.',
+      reason: parsed.reason || 'Not a completed debit or refund transaction.',
     });
   }
 
@@ -98,7 +104,8 @@ const handleFromSms = asyncHandler(async (req, res) => {
   const created = await expenseModel.createExpense({
     householdId: resolved.household_id,
     amount: parsed.amount,
-    description: parsed.description || 'Bank Expense',
+    description:
+      parsed.description || (parsed.isRefund ? 'Bank Refund' : 'Bank Expense'),
     date: parsed.date,
     categoryId: parsed.categoryId,
     createdBy: resolved.user_id,
@@ -123,6 +130,7 @@ const handleFromSms = asyncHandler(async (req, res) => {
       category: parsed.suggestedCategoryName,
       confidence: parsed.confidence,
       refId: parsed.refId,
+      isRefund: Boolean(parsed.isRefund),
     },
   });
 });

@@ -7,13 +7,15 @@ function formatCompactInr(value: number): string {
   if (!Number.isFinite(value) || value === 0) {
     return '₹0';
   }
-  if (value >= 100000) {
-    return `₹${(value / 100000).toFixed(value % 100000 === 0 ? 0 : 1)}L`;
+  const sign = value < 0 ? '-' : '';
+  const abs = Math.abs(value);
+  if (abs >= 100000) {
+    return `${sign}₹${(abs / 100000).toFixed(abs % 100000 === 0 ? 0 : 1)}L`;
   }
-  if (value >= 1000) {
-    return `₹${(value / 1000).toFixed(value % 1000 === 0 ? 0 : 1)}k`;
+  if (abs >= 1000) {
+    return `${sign}₹${(abs / 1000).toFixed(abs % 1000 === 0 ? 0 : 1)}k`;
   }
-  return `₹${Math.round(value)}`;
+  return `${sign}₹${Math.round(abs)}`;
 }
 
 function polarToCartesian(

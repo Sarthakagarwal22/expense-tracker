@@ -24,6 +24,7 @@ import {
   parseBankNotification,
   toExpensePrefill,
 } from '../services/notificationParser';
+import { formatSignedInr } from '../utils/formatCurrency';
 import { confirmAction, showAlert } from '../services/dialog';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import type {
@@ -535,15 +536,16 @@ export const AutomationScreen: React.FC<AutomationScreenProps> = ({
           <View
             style={[
               styles.resultBox,
-              parsed.isTransaction && parsed.isDebit
+              parsed.isTransaction && (parsed.isDebit || parsed.isRefund)
                 ? styles.resultBoxValid
                 : styles.resultBoxIgnored,
             ]}
           >
-            {parsed.isTransaction && parsed.isDebit ? (
+            {parsed.isTransaction && (parsed.isDebit || parsed.isRefund) ? (
               <>
                 <View style={styles.resultRow}>
                   <Text style={styles.resultBadgeValid}>
+                    {parsed.isRefund ? 'Refund · ' : ''}
                     {parsed.canAutoBook
                       ? parsed.senderTrust === 'BANK'
                         ? 'Verified Bank · Auto-Add'
@@ -557,8 +559,13 @@ export const AutomationScreen: React.FC<AutomationScreenProps> = ({
                 <View style={styles.parsedGrid}>
                   <View style={styles.parsedCell}>
                     <Text style={styles.parsedLabel}>Amount</Text>
-                    <Text style={styles.parsedValue}>
-                      ₹{parsed.amount?.toFixed(2)}
+                    <Text
+                      style={[
+                        styles.parsedValue,
+                        parsed.isRefund && { color: '#4ade80' },
+                      ]}
+                    >
+                      {formatSignedInr(parsed.amount ?? 0)}
                     </Text>
                   </View>
                   <View style={styles.parsedCell}>

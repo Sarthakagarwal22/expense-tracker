@@ -60,7 +60,7 @@
  * added to `sms-adversarial-corpus.ts` as a failing test BEFORE the fix.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MERCHANT_PATTERNS = exports.REF_PATTERNS = exports.BALANCE_CLAUSE_PATTERNS = exports.AMOUNT_PATTERNS = exports.INFORMATIONAL_PATTERNS = exports.DEBIT_HINTS = exports.DEBIT_VERBS = exports.CREDIT_PATTERNS = exports.UPCOMING_PATTERNS = exports.FUTURE_DEBIT_PATTERNS = exports.REVERSAL_PATTERNS = exports.DUE_DATE_PATTERNS = exports.MIN_DUE_PATTERNS = exports.TOTAL_DUE_PATTERNS = exports.CARD_BILL_PATTERNS = exports.NON_FINANCIAL_PATTERNS = exports.OTP_PATTERNS = exports.SMS_BODY_MAX_CHARS = exports.AMOUNT_CAP_CENTS = void 0;
+exports.REFUND_MERCHANT_PATTERNS = exports.MERCHANT_PATTERNS = exports.REF_PATTERNS = exports.BALANCE_CLAUSE_PATTERNS = exports.AMOUNT_PATTERNS = exports.INFORMATIONAL_PATTERNS = exports.DEBIT_HINTS = exports.DEBIT_VERBS = exports.CREDIT_PATTERNS = exports.UPCOMING_PATTERNS = exports.FUTURE_DEBIT_PATTERNS = exports.FUTURE_REFUND_PATTERNS = exports.REFUND_PATTERNS = exports.REVERSAL_PATTERNS = exports.DUE_DATE_PATTERNS = exports.MIN_DUE_PATTERNS = exports.TOTAL_DUE_PATTERNS = exports.CARD_BILL_PATTERNS = exports.NON_FINANCIAL_PATTERNS = exports.OTP_PATTERNS = exports.SMS_BODY_MAX_CHARS = exports.AMOUNT_CAP_CENTS = void 0;
 exports.toPaise = toPaise;
 exports.maskBalances = maskBalances;
 exports.classifySms = classifySms;
@@ -88,9 +88,10 @@ exports.SMS_BODY_MAX_CHARS = 4000;
  * does exactly that. An OTP message BINDS the word to a code.
  */
 exports.OTP_PATTERNS = [
-    /\b\d{3,8}\s+is\s+(?:the\s+|your\s+|an?\s+)?(?:otp|one[- ]time\s+password|verification\s+code)\b/i,
-    /\b(?:otp|one[- ]time\s+password|verification\s+code)\b[^\n]{0,60}?(?:\bis\b|:)\s*\d{3,8}\b/i,
-    /\b(?:use|enter)\s+(?:otp|one[- ]time\s+password)\s*:?\s*\d{3,8}\b/i,
+    /\b\d{3,8}\s+is\s+(?:[A-Za-z0-9'-]+\s+){0,4}(?:otp|one[- ]time\s+password|verification\s+code)\b/i,
+    /\b(?:otp|one[- ]time\s+password|verification\s+code)\b[^\n]{0,100}?(?:\bis\b|:)\s*\d{3,8}\b/i,
+    /\b(?:use|enter)\s+(?:the\s+|your\s+|this\s+)?(?:otp|one[- ]time\s+password)\s*:?\s*\d{3,8}\b/i,
+    /\botp\s+(?:is\s+)?valid\s+for\s+\d+\s*(?:min|mins|minute|minutes|sec|secs|second|seconds|hr|hrs)\b/i,
 ];
 /**
  * (2) Hard non-financial. A body carrying any of these did not move money out,
@@ -137,6 +138,13 @@ exports.DUE_DATE_PATTERNS = [
 ];
 /** (4) The debit came back. */
 exports.REVERSAL_PATTERNS = [/\brevers(?:ed|al)\b/i];
+/** Explicit refund markers (distinguished from salary/general credits). */
+exports.REFUND_PATTERNS = [/\brefund(?:ed)?\b/i];
+/** Future-tense refund promises that have not settled yet. */
+exports.FUTURE_REFUND_PATTERNS = [
+    /\b(?:will|would|shall)\s+be\s+(?:refunded|credited)\b/i,
+    /\brefund\b[^\n]{0,80}\b(?:will|would|shall)\s+be\s+(?:processed|initiated|credited|completed)\b/i,
+];
 /**
  * (5) A debit that has NOT happened yet — EMI / SIP / autopay pre-notices.
  *
@@ -351,12 +359,26 @@ function amountCentsOf(text) {
  * "We would like to inform you that Rs. 1284.35 …", which booked the merchant as
  * "inform you that Rs" until this anchor existed.
  */
+exports.REFUND_MERCHANT_PATTERNS = [
+    /\bfrom\s+(?:VPA\s+)?([A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z][A-Za-z0-9.]*)/i,
+    /\bInfo\b\s*[:\-]\s*([^.;\n]+)/i,
+    /\bfrom\s+([A-Za-z][A-Za-z0-9 .&'-]{1,40}?)(?=\s+(?:on|dated|ref|refno|upi|avl|umrn|for|against)\b|[.;,:(\n]|$)/i,
+    /\b(?:at|towards)\s+([A-Za-z][A-Za-z0-9 .&'-]{1,40}?)(?=\s+(?:on|dated|ref|refno|upi|avl|umrn|for|against)\b|[.;,:(\n]|$)/i,
+];
 function merchantOf(fullText, amountIndex) {
     const text = fullText.slice(amountIndex);
     const merchant = firstMatch(exports.MERCHANT_PATTERNS, text);
     if (!merchant)
         return null;
     // A VPA carries its handle ("swiggy@ybl"); the local part is the merchant.
+    const cleaned = (merchant.includes('@') ? merchant.split('@')[0] : merchant).trim();
+    return cleaned || null;
+}
+function refundMerchantOf(fullText, amountIndex) {
+    const text = fullText.slice(amountIndex);
+    const merchant = firstMatch(exports.REFUND_MERCHANT_PATTERNS, text);
+    if (!merchant)
+        return null;
     const cleaned = (merchant.includes('@') ? merchant.split('@')[0] : merchant).trim();
     return cleaned || null;
 }
@@ -402,7 +424,28 @@ function classifySms(body) {
     // is NOT an upcoming marker: banks use it in completed SI debit alerts too.
     if (!isDebitDirection && any(exports.UPCOMING_PATTERNS, text))
         return { kind: 'upcoming' };
-    // 6. Incoming money — only when nothing settles the direction as outgoing.
+    // 6a. Explicit refund — credited back by a merchant (not salary/general income).
+    // Kept separate from future-tense promises ("will be refunded") and generic credits.
+    if (!isDebitDirection && any(exports.REFUND_PATTERNS, text)) {
+        if (any(exports.FUTURE_REFUND_PATTERNS, text)) {
+            return { kind: 'upcoming' };
+        }
+        const refundAmount = amountAt(text);
+        if (refundAmount !== null && refundAmount.cents > exports.AMOUNT_CAP_CENTS) {
+            return { kind: 'financial_unparsed' };
+        }
+        if (refundAmount !== null) {
+            return {
+                kind: 'refund',
+                parsed: {
+                    amountCents: refundAmount.cents,
+                    merchantRaw: refundMerchantOf(text, refundAmount.index),
+                    refId: firstMatch(exports.REF_PATTERNS, text),
+                },
+            };
+        }
+    }
+    // 6b. Incoming money — only when nothing settles the direction as outgoing or refund.
     if (!isDebitDirection && any(exports.CREDIT_PATTERNS, text))
         return { kind: 'credit' };
     // 7. The debit parse. This is the ONLY branch that can create an expense.

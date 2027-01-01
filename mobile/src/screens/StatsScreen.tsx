@@ -26,6 +26,7 @@ import {
   StatsTrendSkeleton,
 } from '../components/Skeleton';
 import { WebPullToRefresh } from '../components/WebPullToRefresh';
+import { formatSignedInr } from '../utils/formatCurrency';
 import {
   cacheStats,
   cacheSummary,
@@ -274,7 +275,7 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
             </Text>
           </View>
           <View style={styles.rowValueGroup}>
-            <Text style={styles.rowAmount}>₹{Number(item.total).toFixed(2)}</Text>
+            <Text style={styles.rowAmount}>{formatSignedInr(item.total)}</Text>
             <Text style={styles.rowPercent}>{widthPercent.toFixed(1)}%</Text>
           </View>
         </View>
@@ -313,7 +314,7 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
           </View>
           <View style={styles.rowValueGroup}>
             <Text style={styles.rowAmount}>
-              ₹{Number(item.total_contributed).toFixed(2)}
+              {formatSignedInr(item.total_contributed)}
             </Text>
             <Text style={styles.rowPercent}>{widthPercent.toFixed(1)}%</Text>
           </View>

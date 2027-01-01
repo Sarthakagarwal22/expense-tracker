@@ -216,10 +216,11 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
       }
 
       const enableContributors = household.enable_contributors !== false;
+      const fallbackDesc = parsed.isRefund ? 'Bank Refund' : 'Bank Expense';
       const payload = {
         householdId: household.id,
         amount: parsed.amount,
-        description: parsed.description || 'Bank Expense',
+        description: parsed.description || fallbackDesc,
         date: parsed.date,
         categoryId: parsed.categoryId,
         ...(enableContributors
@@ -315,12 +316,18 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
 
       const parsed = parseBankNotification(text, categories, sender);
 
-      if (!parsed.isTransaction || !parsed.isDebit || !parsed.amount) {
+      const isBookable =
+        parsed.isTransaction &&
+        (parsed.isDebit || parsed.isRefund) &&
+        parsed.amount !== null &&
+        parsed.amount !== 0;
+
+      if (!isBookable) {
         showAlert(
           parsed.senderTrust === 'UNTRUSTED'
             ? 'Blocked Untrusted Sender'
             : 'Notification Ignored',
-          parsed.reason || 'Could not detect a debit expense in this message.'
+          parsed.reason || 'Could not detect a debit or refund transaction in this message.'
         );
         return;
       }
