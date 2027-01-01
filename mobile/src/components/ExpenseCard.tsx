@@ -9,12 +9,16 @@ import {
   View,
 } from 'react-native';
 import { Expense } from '../types';
+import { getCategoryBadgeColors } from '../utils/badgeColors';
 
 export interface ExpenseCardProps {
   expense: Expense;
   onPress?: () => void;
+  onLongPress?: () => void;
   onEdit?: (expense: Expense) => void;
   onDelete?: (expense: Expense) => void;
+  selectable?: boolean;
+  selected?: boolean;
   showContributors?: boolean;
 }
 
@@ -98,8 +102,11 @@ function getContributorsSummary(expense: Expense): string {
 export const ExpenseCard: React.FC<ExpenseCardProps> = ({
   expense,
   onPress,
+  onLongPress,
   onEdit,
   onDelete,
+  selectable = false,
+  selected = false,
   showContributors = true,
 }) => {
   const categoryColor = expense.category_color || '#64748b';
@@ -110,7 +117,7 @@ export const ExpenseCard: React.FC<ExpenseCardProps> = ({
   const badgeText = getCategoryBadgeText(expense.category_icon, expense.category_name);
   const formattedAmount = `₹${Number(expense.amount).toFixed(2)}`;
 
-  const actionCount = (onEdit ? 1 : 0) + (onDelete ? 1 : 0);
+  const actionCount = selectable ? 0 : (onEdit ? 1 : 0) + (onDelete ? 1 : 0);
   const hasActions = actionCount > 0;
   const maxReveal = actionCount * ACTION_BUTTON_WIDTH;
 
@@ -179,24 +186,43 @@ export const ExpenseCard: React.FC<ExpenseCardProps> = ({
     onDelete?.(expense);
   };
 
+  const badgeColors = getCategoryBadgeColors(categoryColor);
+
   const cardInner = (
     <TouchableOpacity
-      style={styles.card}
+      style={[
+        styles.card,
+        selected && styles.cardSelected,
+        !hasActions && styles.cardStandalone,
+      ]}
       onPress={handleCardPress}
-      disabled={!onPress && !hasActions}
+      onLongPress={onLongPress}
+      delayLongPress={320}
+      disabled={!onPress && !onLongPress && !hasActions}
       activeOpacity={0.75}
       accessibilityRole={onPress ? 'button' : undefined}
     >
+      {selectable ? (
+        <View
+          style={[
+            styles.checkbox,
+            selected && styles.checkboxSelected,
+          ]}
+        >
+          {selected ? <Text style={styles.checkboxMark}>✓</Text> : null}
+        </View>
+      ) : null}
+
       <View
         style={[
           styles.iconBubble,
           {
-            backgroundColor: `${categoryColor}20`,
-            borderColor: `${categoryColor}40`,
+            backgroundColor: badgeColors.backgroundColor,
+            borderColor: badgeColors.borderColor,
           },
         ]}
       >
-        <Text style={[styles.iconText, { color: categoryColor }]}>{badgeText}</Text>
+        <Text style={styles.iconText}>{badgeText}</Text>
       </View>
 
       <View style={styles.content}>
@@ -274,7 +300,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderRadius: 12,
     marginBottom: 10,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#0b1120',
   },
   swipeForeground: {
     backgroundColor: 'transparent',
@@ -295,7 +321,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   editActionBtn: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#60a5fa',
   },
   deleteActionBtn: {
     backgroundColor: '#dc2626',
@@ -308,28 +334,58 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    shadowColor: '#0f172a',
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.06,
     shadowRadius: 8,
     elevation: 2,
   },
+  cardStandalone: {
+    marginBottom: 10,
+  },
+  cardSelected: {
+    backgroundColor: '#1e1b4b',
+    borderWidth: 1.5,
+    borderColor: '#818cf8',
+  },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: '#94a3b8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+    backgroundColor: '#111827',
+  },
+  checkboxSelected: {
+    backgroundColor: '#818cf8',
+    borderColor: '#818cf8',
+  },
+  checkboxMark: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 15,
+  },
   iconBubble: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    borderWidth: 1,
+    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
   },
   iconText: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '700',
+    color: '#0f172a',
   },
   content: {
     flex: 1,
@@ -338,18 +394,18 @@ const styles = StyleSheet.create({
   description: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
     lineHeight: 20,
     marginBottom: 3,
   },
   meta: {
     fontSize: 12,
-    color: '#64748b',
+    color: '#94a3b8',
     marginBottom: 2,
   },
   contributors: {
     fontSize: 12,
-    color: '#475569',
+    color: '#94a3b8',
     fontWeight: '500',
   },
   amountContainer: {
@@ -359,7 +415,7 @@ const styles = StyleSheet.create({
   amount: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     textAlign: 'right',
   },
 });

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DashboardSkeleton } from '../components/Skeleton';
+import { WebPullToRefresh } from '../components/WebPullToRefresh';
 import {
   ActivityIndicator,
   Modal,
@@ -11,9 +12,11 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { ExpenseCard } from '../components/ExpenseCard';
 import {
   YearMonthFilter,
+  getCurrentSalaryYearMonth,
   getYearMonthDateRange,
 } from '../components/YearMonthFilter';
 import {
@@ -77,11 +80,16 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 }) => {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [selectedYear, setSelectedYear] = useState<string>(() => String(new Date().getFullYear()));
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => String(new Date().getMonth() + 1));
+  const [selectedYear, setSelectedYear] = useState<string>(() =>
+    String(getCurrentSalaryYearMonth().year)
+  );
+  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
+    String(getCurrentSalaryYearMonth().month)
+  );
   const [loading, setLoading] = useState<boolean>(Boolean(household));
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [showTotalSpending, setShowTotalSpending] = useState<boolean>(false);
   const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
   const [deleting, setDeleting] = useState<boolean>(false);
 
@@ -257,6 +265,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         ) : null}
       </View>
 
+      <WebPullToRefresh refreshing={refreshing} onRefresh={handleRefresh}>
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
@@ -264,7 +273,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <RefreshControl
             refreshing={refreshing}
             onRefresh={handleRefresh}
-            tintColor="#2563eb"
+            tintColor="#818cf8"
             colors={['#2563eb']}
           />
         }
@@ -296,29 +305,47 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <>
             <View style={styles.heroCard}>
               <Text style={styles.heroLabel}>Total Spending</Text>
-              <Text style={styles.heroAmount}>
-                ₹{stats ? stats.totalSpent.toFixed(2) : '0.00'}
-              </Text>
-              <View style={styles.heroStatsRow}>
-                <View style={styles.heroStatItem}>
-                  <Text style={styles.heroStatLabel}>Expenses</Text>
-                  <Text style={styles.heroStatValue}>
-                    {stats ? stats.expenseCount : 0}
-                  </Text>
-                </View>
-                <View style={styles.heroStatDivider} />
-                <View style={styles.heroStatItem}>
-                  <Text style={styles.heroStatLabel}>Average Expense</Text>
-                  <Text style={styles.heroStatValue}>
-                    ₹{stats ? stats.averageExpense.toFixed(2) : '0.00'}
-                  </Text>
-                </View>
+              <View style={styles.heroAmountRow}>
+                <Text style={styles.heroAmount}>
+                  {showTotalSpending
+                    ? `₹${stats ? stats.totalSpent.toFixed(2) : '0.00'}`
+                    : '₹••••••'}
+                </Text>
+                <TouchableOpacity
+                  style={styles.eyeButton}
+                  onPress={() => setShowTotalSpending((prev) => !prev)}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    showTotalSpending
+                      ? 'Hide total spending'
+                      : 'Show total spending'
+                  }
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <Svg
+                    width={22}
+                    height={22}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="#e2e8f0"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <Path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                    <Circle cx={12} cy={12} r={3} />
+                    {!showTotalSpending ? (
+                      <Line x1={3} y1={3} x2={21} y2={21} />
+                    ) : null}
+                  </Svg>
+                </TouchableOpacity>
               </View>
             </View>
 
             <View style={styles.budgetRiskCard}>
               <View style={styles.recentHeader}>
-                <Text style={styles.sectionTitle}>Top 5 Budgets at Risk</Text>
+                <Text style={styles.sectionTitle}>Top 3 Budgets at Risk</Text>
                 {onOpenBudgets ? (
                   <TouchableOpacity onPress={onOpenBudgets} activeOpacity={0.75}>
                     <Text style={styles.manageBudgetsLink}>Manage →</Text>
@@ -331,7 +358,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   No category budgets set yet. Open the Budget tab to set monthly limits.
                 </Text>
               ) : (
-                (stats?.budgetAlerts ?? []).map((item) => {
+                (stats?.budgetAlerts ?? []).slice(0, 3).map((item) => {
                   const pct = Number(item.percentage || 0);
                   const barColor =
                     pct >= 100 ? '#dc2626' : pct >= 80 ? '#d97706' : '#16a34a';
@@ -397,6 +424,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </>
         )}
       </ScrollView>
+      </WebPullToRefresh>
 
       {household ? (
         <TouchableOpacity
@@ -464,20 +492,20 @@ const styles = StyleSheet.create({
   deleteCard: {
     width: '100%',
     maxWidth: 360,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 16,
     padding: 20,
   },
   deleteTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginBottom: 8,
   },
   deleteBody: {
     fontSize: 14,
     lineHeight: 20,
-    color: '#475569',
+    color: '#94a3b8',
     marginBottom: 20,
   },
   deleteActions: {
@@ -489,12 +517,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 10,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
   },
   deleteCancelText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#334155',
+    color: '#cbd5e1',
   },
   deleteConfirmBtn: {
     paddingHorizontal: 18,
@@ -511,7 +539,7 @@ const styles = StyleSheet.create({
   },
   safeArea: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   scrollView: {
     flex: 1,
@@ -520,9 +548,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 10,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: '#1f2937',
   },
   staticHeaderRow: {
     flexDirection: 'row',
@@ -551,31 +579,31 @@ const styles = StyleSheet.create({
   greeting: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   householdName: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#64748b',
+    color: '#94a3b8',
     marginTop: 2,
   },
   logoutButton: {
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 10,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   logoutButtonText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#dc2626',
+    color: '#f87171',
   },
   errorCard: {
-    backgroundColor: '#fef2f2',
+    backgroundColor: '#450a0a',
     borderWidth: 1,
-    borderColor: '#fecaca',
+    borderColor: '#7f1d1d',
     borderRadius: 12,
     padding: 14,
     marginBottom: 16,
@@ -587,7 +615,7 @@ const styles = StyleSheet.create({
   errorText: {
     flex: 1,
     fontSize: 13,
-    color: '#b91c1c',
+    color: '#f87171',
     fontWeight: '500',
   },
   retryButton: {
@@ -609,7 +637,7 @@ const styles = StyleSheet.create({
   loadingText: {
     marginTop: 12,
     fontSize: 14,
-    color: '#64748b',
+    color: '#94a3b8',
     fontWeight: '500',
   },
   heroCard: {
@@ -617,7 +645,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     padding: 20,
     marginBottom: 16,
-    shadowColor: '#0f172a',
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.12,
     shadowRadius: 14,
@@ -630,12 +658,24 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.6,
   },
+  heroAmountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 8,
+  },
   heroAmount: {
     fontSize: 34,
     fontWeight: '800',
     color: '#ffffff',
-    marginTop: 6,
-    marginBottom: 16,
+  },
+  eyeButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   heroStatsRow: {
     flexDirection: 'row',
@@ -665,13 +705,13 @@ const styles = StyleSheet.create({
     color: '#ffffff',
   },
   sectionCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 16,
     padding: 16,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    shadowColor: '#0f172a',
+    borderColor: '#1e293b',
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
     shadowRadius: 8,
@@ -680,7 +720,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginBottom: 12,
   },
   sectionList: {
@@ -688,7 +728,7 @@ const styles = StyleSheet.create({
   },
   emptySectionText: {
     fontSize: 13,
-    color: '#64748b',
+    color: '#94a3b8',
   },
   breakdownItem: {
     gap: 6,
@@ -713,12 +753,12 @@ const styles = StyleSheet.create({
   breakdownName: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#1e293b',
+    color: '#e2e8f0',
     flexShrink: 1,
   },
   breakdownCount: {
     fontSize: 12,
-    color: '#64748b',
+    color: '#94a3b8',
     marginLeft: 6,
   },
   breakdownValues: {
@@ -729,19 +769,19 @@ const styles = StyleSheet.create({
   breakdownAmount: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   breakdownPercent: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#64748b',
+    color: '#94a3b8',
     minWidth: 42,
     textAlign: 'right',
   },
   progressTrack: {
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     overflow: 'hidden',
   },
   progressFill: {
@@ -756,7 +796,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: '#dbeafe',
+    backgroundColor: '#1e3a8a',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
@@ -764,7 +804,7 @@ const styles = StyleSheet.create({
   contributorAvatarText: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#1d4ed8',
+    color: '#93c5fd',
   },
   contributorInfo: {
     flex: 1,
@@ -779,13 +819,13 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 14,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginRight: 8,
   },
   contributorAmount: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   contributorSubRow: {
     flexDirection: 'row',
@@ -795,23 +835,23 @@ const styles = StyleSheet.create({
   },
   contributorMeta: {
     fontSize: 12,
-    color: '#64748b',
+    color: '#94a3b8',
   },
   contributorPercent: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#475569',
+    color: '#94a3b8',
   },
   contributorBarTrack: {
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     overflow: 'hidden',
   },
   contributorBarFill: {
     height: '100%',
     borderRadius: 3,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#60a5fa',
   },
   recentSection: {
     marginTop: 4,
@@ -825,8 +865,8 @@ const styles = StyleSheet.create({
   periodBadge: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#2563eb',
-    backgroundColor: '#eff6ff',
+    color: '#60a5fa',
+    backgroundColor: '#172554',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 12,
@@ -834,22 +874,22 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   emptyCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 14,
     padding: 20,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   emptyTitle: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginBottom: 4,
   },
   emptySubtitle: {
     fontSize: 13,
-    color: '#64748b',
+    color: '#94a3b8',
     textAlign: 'center',
     lineHeight: 18,
   },
@@ -859,7 +899,7 @@ const styles = StyleSheet.create({
     bottom: 20,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#2563eb',
+    backgroundColor: '#60a5fa',
     borderRadius: 28,
     paddingVertical: 13,
     paddingHorizontal: 18,
@@ -882,10 +922,10 @@ const styles = StyleSheet.create({
     color: '#ffffff',
   },
   budgetRiskCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     padding: 16,
     marginBottom: 18,
     gap: 12,
@@ -893,11 +933,11 @@ const styles = StyleSheet.create({
   manageBudgetsLink: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   budgetEmptyText: {
     fontSize: 13,
-    color: '#64748b',
+    color: '#94a3b8',
     lineHeight: 19,
   },
   budgetRow: {
@@ -913,17 +953,17 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   budgetAmountText: {
     fontSize: 12,
-    color: '#475569',
+    color: '#94a3b8',
     fontWeight: '500',
   },
   budgetTrack: {
     height: 8,
     borderRadius: 999,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     overflow: 'hidden',
   },
   budgetFill: {
@@ -942,7 +982,7 @@ const styles = StyleSheet.create({
   },
   periodToggle: {
     flexDirection: 'row',
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     borderRadius: 8,
     padding: 3,
     gap: 2,
@@ -953,8 +993,8 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   periodToggleBtnActive: {
-    backgroundColor: '#ffffff',
-    shadowColor: '#0f172a',
+    backgroundColor: '#111827',
+    shadowColor: '#000000',
     shadowOpacity: 0.08,
     shadowRadius: 3,
     shadowOffset: { width: 0, height: 1 },
@@ -963,9 +1003,9 @@ const styles = StyleSheet.create({
   periodToggleText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#64748b',
+    color: '#94a3b8',
   },
   periodToggleTextActive: {
-    color: '#4f46e5',
+    color: '#818cf8',
   },
 });

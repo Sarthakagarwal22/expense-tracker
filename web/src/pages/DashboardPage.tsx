@@ -260,7 +260,7 @@ export function DashboardPage({ household, onQuickAdd }: DashboardPageProps) {
   }
 
   const categoryBreakdown = stats?.categoryBreakdown ?? [];
-  const budgetAlerts = stats?.budgetAlerts ?? [];
+  const budgetAlerts = (stats?.budgetAlerts ?? []).slice(0, 3);
   const userContributions = stats?.userContributions ?? [];
   const trends = summary?.trends ?? [];
   const recentExpenses = summary?.recentExpenses ?? [];
@@ -429,7 +429,7 @@ export function DashboardPage({ household, onQuickAdd }: DashboardPageProps) {
                   }}
                   aria-hidden="true"
                 />
-                <h2 className="card-title">Top 5 Budgets at Risk</h2>
+                <h2 className="card-title">Top 3 Budgets at Risk</h2>
               </div>
               <Link to="/budgets" className="btn btn-ghost btn-sm">
                 Manage Budgets →

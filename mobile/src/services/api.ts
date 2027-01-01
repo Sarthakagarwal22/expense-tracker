@@ -431,6 +431,20 @@ export const expensesApi = {
     await api.delete(`/expenses/${id}`);
   },
 
+  async bulkRemove(
+    ids: number[]
+  ): Promise<{ deletedIds: number[]; deletedCount: number }> {
+    const { data } = await api.post<{
+      ok: boolean;
+      deletedIds: number[];
+      deletedCount: number;
+    }>('/expenses/bulk-delete', { ids });
+    return {
+      deletedIds: data.deletedIds ?? [],
+      deletedCount: Number(data.deletedCount ?? 0),
+    };
+  },
+
   async addContributor(
     expenseId: number,
     user_id: number,

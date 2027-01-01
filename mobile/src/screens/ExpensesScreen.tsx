@@ -14,6 +14,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ExpenseCard } from '../components/ExpenseCard';
 import { ExpensesListSkeleton } from '../components/Skeleton';
+import { WebPullToRefresh } from '../components/WebPullToRefresh';
+import {
+  YearMonthFilter,
+  getCurrentSalaryYearMonth,
+  getYearMonthDateRange,
+} from '../components/YearMonthFilter';
+import { getSalaryMonthForDate } from '../../../shared/salaryMonth';
 import {
   cacheExpenses,
   expensesApi,
@@ -53,29 +60,6 @@ const MONTH_OPTIONS = [
   { value: '12', label: 'December' },
 ];
 
-function getYearMonthDateRange(
-  selectedYear: string,
-  selectedMonth: string
-): { startDate?: string; endDate?: string } {
-  if (!selectedYear && !selectedMonth) {
-    return {};
-  }
-  const year = Number(selectedYear || CURRENT_YEAR);
-  if (selectedMonth) {
-    const month = Number(selectedMonth);
-    const lastDay = new Date(year, month, 0).getDate();
-    const mm = String(month).padStart(2, '0');
-    return {
-      startDate: `${year}-${mm}-01`,
-      endDate: `${year}-${mm}-${String(lastDay).padStart(2, '0')}`,
-    };
-  }
-  return {
-    startDate: `${year}-01-01`,
-    endDate: `${year}-12-31`,
-  };
-}
-
 interface ExpenseMonthSection {
   key: string;
   title: string;
@@ -87,7 +71,7 @@ function getMonthKeyAndTitle(dateString: string): { key: string; title: string }
   const datePart = dateString.slice(0, 10);
   const parts = datePart.split('-').map(Number);
   if (parts.length === 3 && parts.every((part) => Number.isFinite(part))) {
-    const [year, month] = parts;
+    const { year, month } = getSalaryMonthForDate(datePart);
     const key = `${year}-${String(month).padStart(2, '0')}`;
     const title = new Date(year, month - 1, 1).toLocaleDateString('en-IN', {
       month: 'long',
@@ -151,8 +135,12 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [search, setSearch] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
-  const [selectedYear, setSelectedYear] = useState<string>(() => String(new Date().getFullYear()));
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => String(new Date().getMonth() + 1));
+  const [selectedYear, setSelectedYear] = useState<string>(() =>
+    String(getCurrentSalaryYearMonth().year)
+  );
+  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
+    String(getCurrentSalaryYearMonth().month)
+  );
   const [pickerType, setPickerType] = useState<'year' | 'month' | null>(null);
   const [loading, setLoading] = useState<boolean>(Boolean(household));
 
@@ -168,6 +156,10 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
   const [syncError, setSyncError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
   const [deleting, setDeleting] = useState<boolean>(false);
+  const [selectionMode, setSelectionMode] = useState<boolean>(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkDeleteModalVisible, setBulkDeleteModalVisible] = useState<boolean>(false);
+  const [bulkDeleting, setBulkDeleting] = useState<boolean>(false);
 
   const isMountedRef = useRef(true);
   const requestIdRef = useRef(0);
@@ -394,17 +386,88 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
     }
   };
 
+  const exitSelectionMode = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedIds([]);
+  }, []);
+
+  const toggleSelectId = useCallback((id: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }, []);
+
+  const handleToggleSelectAll = useCallback(() => {
+    if (selectedIds.length === expenses.length && expenses.length > 0) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(expenses.map((e) => e.id));
+    }
+  }, [expenses, selectedIds.length]);
+
+  const selectedTotalAmount = useMemo(() => {
+    const idSet = new Set(selectedIds);
+    return expenses
+      .filter((e) => idSet.has(e.id))
+      .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+  }, [expenses, selectedIds]);
+
+  const handleConfirmBulkDelete = async () => {
+    if (selectedIds.length === 0 || bulkDeleting) return;
+    setBulkDeleting(true);
+    try {
+      await expensesApi.bulkRemove(selectedIds);
+      setBulkDeleteModalVisible(false);
+      exitSelectionMode();
+      if (onExpenseDeleted) {
+        onExpenseDeleted();
+      } else {
+        void loadExpenses(false);
+      }
+    } catch {
+      showAlert(
+        'Delete Failed',
+        'Could not delete the selected expenses. Please try again.'
+      );
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
   const renderExpenseItem = useCallback(
     ({ item }: { item: Expense }) => (
       <ExpenseCard
         expense={item}
         showContributors={household?.enable_contributors !== false}
-        onPress={() => onOpenExpense(item.id)}
-        onEdit={onEditExpense}
-        onDelete={(exp) => setDeleteTarget(exp)}
+        selectable={selectionMode}
+        selected={selectionMode && selectedIds.includes(item.id)}
+        onPress={() => {
+          if (selectionMode) {
+            toggleSelectId(item.id);
+          } else {
+            onOpenExpense(item.id);
+          }
+        }}
+        onLongPress={() => {
+          if (!selectionMode) {
+            setSelectionMode(true);
+            setSelectedIds([item.id]);
+          } else {
+            toggleSelectId(item.id);
+          }
+        }}
+        onEdit={selectionMode ? undefined : onEditExpense}
+        onDelete={selectionMode ? undefined : (exp) => setDeleteTarget(exp)}
       />
     ),
-    [household?.enable_contributors, onOpenExpense, onEditExpense]
+    [
+      household?.enable_contributors,
+      onOpenExpense,
+      onEditExpense,
+      selectionMode,
+      selectedIds,
+      toggleSelectId,
+    ]
   );
 
   const renderEmptyState = () => {
@@ -456,12 +519,44 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <View style={styles.container}>
         <View style={styles.header}>
-          <Text style={styles.title}>Expenses</Text>
-          {household ? (
-            <Text style={styles.subtitle} numberOfLines={1}>
-              {household.name}
-            </Text>
-          ) : null}
+          <View style={styles.headerRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.title}>Expenses</Text>
+              {household ? (
+                <Text style={styles.subtitle} numberOfLines={1}>
+                  {household.name}
+                </Text>
+              ) : null}
+            </View>
+            {expenses.length > 0 || selectionMode ? (
+              <TouchableOpacity
+                style={[
+                  styles.selectToggleBtn,
+                  selectionMode && styles.selectToggleBtnActive,
+                ]}
+                onPress={() => {
+                  if (selectionMode) {
+                    exitSelectionMode();
+                  } else {
+                    setSelectionMode(true);
+                    setSelectedIds([]);
+                  }
+                }}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={selectionMode ? 'Cancel selection' : 'Select multiple expenses'}
+              >
+                <Text
+                  style={[
+                    styles.selectToggleText,
+                    selectionMode && styles.selectToggleTextActive,
+                  ]}
+                >
+                  {selectionMode ? 'Cancel' : 'Select'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
         </View>
 
         <View style={styles.searchContainer}>
@@ -470,7 +565,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
             value={search}
             onChangeText={setSearch}
             placeholder="Search expenses..."
-            placeholderTextColor="#94a3b8"
+            placeholderTextColor="#64748b"
             returnKeyType="search"
             autoCapitalize="none"
             autoCorrect={false}
@@ -489,106 +584,14 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
           ) : null}
         </View>
 
-        <View style={styles.filterRow}>
-          <TouchableOpacity
-            style={styles.filterDropdown}
-            onPress={() => setPickerType('year')}
-            activeOpacity={0.8}
-          >
-            <Text
-              style={[
-                styles.filterDropdownText,
-                !selectedYear && styles.filterDropdownPlaceholder,
-              ]}
-            >
-              {selectedYear || 'All Years'}
-            </Text>
-            <Text style={styles.filterChevron}>▾</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.filterDropdown}
-            onPress={() => setPickerType('month')}
-            activeOpacity={0.8}
-          >
-            <Text
-              style={[
-                styles.filterDropdownText,
-                !selectedMonth && styles.filterDropdownPlaceholder,
-              ]}
-            >
-              {MONTH_OPTIONS.find((m) => m.value === selectedMonth)?.label ||
-                'All Months'}
-            </Text>
-            <Text style={styles.filterChevron}>▾</Text>
-          </TouchableOpacity>
+        <View style={styles.filterWrap}>
+          <YearMonthFilter
+            year={selectedYear}
+            month={selectedMonth}
+            onChangeYear={setSelectedYear}
+            onChangeMonth={setSelectedMonth}
+          />
         </View>
-
-        <Modal
-          visible={pickerType !== null}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setPickerType(null)}
-        >
-          <View style={styles.modalBackdrop}>
-            <TouchableOpacity
-              style={styles.modalDismissArea}
-              activeOpacity={1}
-              onPress={() => setPickerType(null)}
-            />
-            <View style={styles.modalSheet}>
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>
-                  {pickerType === 'year' ? 'Select Year' : 'Select Month'}
-                </Text>
-                <TouchableOpacity onPress={() => setPickerType(null)}>
-                  <Text style={styles.modalCloseText}>Close</Text>
-                </TouchableOpacity>
-              </View>
-              <FlatList
-                data={
-                  pickerType === 'year'
-                    ? [
-                        { value: '', label: 'All Years' },
-                        ...YEAR_OPTIONS.map((yr) => ({ value: yr, label: yr })),
-                      ]
-                    : [{ value: '', label: 'All Months' }, ...MONTH_OPTIONS]
-                }
-                keyExtractor={(item) => item.value || 'all'}
-                renderItem={({ item }) => {
-                  const isSelected =
-                    pickerType === 'year'
-                      ? selectedYear === item.value
-                      : selectedMonth === item.value;
-                  return (
-                    <TouchableOpacity
-                      style={[
-                        styles.modalOptionRow,
-                        isSelected && styles.modalOptionRowSelected,
-                      ]}
-                      onPress={() => {
-                        if (pickerType === 'year') {
-                          setSelectedYear(item.value);
-                        } else {
-                          setSelectedMonth(item.value);
-                          if (item.value && !selectedYear) {
-                            setSelectedYear(String(CURRENT_YEAR));
-                          }
-                        }
-                        setPickerType(null);
-                      }}
-                    >
-                      <Text style={styles.modalOptionText}>{item.label}</Text>
-                      {isSelected ? (
-                        <Text style={styles.modalCheckmark}>✓</Text>
-                      ) : null}
-                    </TouchableOpacity>
-                  );
-                }}
-              />
-            </View>
-          </View>
-        </Modal>
 
         {isOffline ? (
           <View style={styles.offlineBanner} accessibilityRole="alert">
@@ -645,6 +648,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
           </View>
         ) : null}
 
+        <WebPullToRefresh refreshing={refreshing} onRefresh={handleRefresh}>
         <SectionList
           sections={loading || refreshing ? [] : sections}
           keyExtractor={(item) => String(item.id)}
@@ -674,7 +678,7 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
                 activeOpacity={0.8}
               >
                 {loadingMore ? (
-                  <ActivityIndicator size="small" color="#4f46e5" />
+                  <ActivityIndicator size="small" color="#818cf8" />
                 ) : (
                   <Text style={styles.loadMoreText}>
                     Load More ({expenses.length} of {totalCount})
@@ -694,21 +698,94 @@ export const ExpensesScreen: React.FC<ExpensesScreenProps> = ({
             <RefreshControl
               refreshing={refreshing}
               onRefresh={handleRefresh}
-              tintColor="#4f46e5"
+              tintColor="#818cf8"
               colors={['#4f46e5']}
             />
           }
         />
+        </WebPullToRefresh>
 
-        <TouchableOpacity
-          style={styles.fab}
-          onPress={onAddExpense}
-          activeOpacity={0.85}
-          accessibilityRole="button"
-          accessibilityLabel="Add Expense"
+        {selectionMode ? (
+          <View style={styles.bulkActionBar}>
+            <TouchableOpacity
+              style={styles.bulkSelectAllBtn}
+              onPress={handleToggleSelectAll}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.bulkSelectAllText}>
+                {selectedIds.length === expenses.length && expenses.length > 0
+                  ? 'Clear All'
+                  : `Select All (${expenses.length})`}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.bulkDeleteBtn,
+                selectedIds.length === 0 && styles.bulkDeleteBtnDisabled,
+              ]}
+              disabled={selectedIds.length === 0 || bulkDeleting}
+              onPress={() => setBulkDeleteModalVisible(true)}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.bulkDeleteText}>
+                Delete{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <TouchableOpacity
+            style={styles.fab}
+            onPress={onAddExpense}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel="Add Expense"
+          >
+            <Text style={styles.fabText}>+</Text>
+          </TouchableOpacity>
+        )}
+
+        <Modal
+          visible={bulkDeleteModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => {
+            if (!bulkDeleting) setBulkDeleteModalVisible(false);
+          }}
         >
-          <Text style={styles.fabText}>+</Text>
-        </TouchableOpacity>
+          <View style={styles.deleteBackdrop}>
+            <View style={styles.deleteCard}>
+              <Text style={styles.deleteTitle}>
+                Delete {selectedIds.length}{' '}
+                {selectedIds.length === 1 ? 'Expense' : 'Expenses'}?
+              </Text>
+              <Text style={styles.deleteBody}>
+                Total: ₹{selectedTotalAmount.toFixed(2)}. This action cannot be
+                undone.
+              </Text>
+              <View style={styles.deleteActions}>
+                <TouchableOpacity
+                  style={styles.deleteCancelBtn}
+                  disabled={bulkDeleting}
+                  onPress={() => setBulkDeleteModalVisible(false)}
+                >
+                  <Text style={styles.deleteCancelText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.deleteConfirmBtn}
+                  disabled={bulkDeleting}
+                  onPress={() => void handleConfirmBulkDelete()}
+                >
+                  {bulkDeleting ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <Text style={styles.deleteConfirmText}>Delete All</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
 
         <Modal
           visible={deleteTarget !== null}
@@ -764,20 +841,20 @@ const styles = StyleSheet.create({
   deleteCard: {
     width: '100%',
     maxWidth: 360,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 16,
     padding: 20,
   },
   deleteTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginBottom: 8,
   },
   deleteBody: {
     fontSize: 14,
     lineHeight: 20,
-    color: '#475569',
+    color: '#94a3b8',
     marginBottom: 20,
   },
   deleteActions: {
@@ -789,12 +866,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 10,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
   },
   deleteCancelText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#334155',
+    color: '#cbd5e1',
   },
   deleteConfirmBtn: {
     paddingHorizontal: 18,
@@ -811,7 +888,7 @@ const styles = StyleSheet.create({
   },
   safeArea: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   container: {
     flex: 1,
@@ -821,23 +898,91 @@ const styles = StyleSheet.create({
     paddingTop: 14,
     paddingBottom: 10,
   },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  selectToggleBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#334155',
+    backgroundColor: '#111827',
+  },
+  selectToggleBtnActive: {
+    backgroundColor: '#1e1b4b',
+    borderColor: '#818cf8',
+  },
+  selectToggleText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#cbd5e1',
+  },
+  selectToggleTextActive: {
+    color: '#818cf8',
+  },
+  bulkActionBar: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: '#0f172a',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.2,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  bulkSelectAllBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  bulkSelectAllText: {
+    color: '#e2e8f0',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  bulkDeleteBtn: {
+    backgroundColor: '#dc2626',
+    borderRadius: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  bulkDeleteBtnDisabled: {
+    opacity: 0.45,
+  },
+  bulkDeleteText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
   title: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   subtitle: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#64748b',
+    color: '#94a3b8',
     marginTop: 2,
   },
   searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     borderRadius: 12,
     marginHorizontal: 16,
     marginBottom: 12,
@@ -847,7 +992,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 44,
     fontSize: 15,
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   clearButton: {
     paddingLeft: 8,
@@ -856,15 +1001,15 @@ const styles = StyleSheet.create({
   clearButtonText: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#64748b',
+    color: '#94a3b8',
   },
   offlineBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#fffbeb',
+    backgroundColor: '#422006',
     borderWidth: 1,
-    borderColor: '#fde68a',
+    borderColor: '#854d0e',
     borderRadius: 12,
     marginHorizontal: 16,
     marginBottom: 10,
@@ -878,11 +1023,11 @@ const styles = StyleSheet.create({
   offlineTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#92400e',
+    color: '#fbbf24',
   },
   offlineSubtitle: {
     fontSize: 12,
-    color: '#b45309',
+    color: '#fbbf24',
     marginTop: 2,
   },
   retryButton: {
@@ -900,9 +1045,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#eff6ff',
+    backgroundColor: '#172554',
     borderWidth: 1,
-    borderColor: '#bfdbfe',
+    borderColor: '#1d4ed8',
     borderRadius: 12,
     marginHorizontal: 16,
     marginBottom: 10,
@@ -913,20 +1058,20 @@ const styles = StyleSheet.create({
   pendingTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#1e3a8a',
+    color: '#93c5fd',
   },
   pendingSubtitle: {
     fontSize: 12,
-    color: '#1d4ed8',
+    color: '#93c5fd',
     marginTop: 2,
   },
   pendingErrorText: {
     fontSize: 12,
-    color: '#dc2626',
+    color: '#f87171',
     marginTop: 2,
   },
   syncButton: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#60a5fa',
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -957,27 +1102,27 @@ const styles = StyleSheet.create({
   loadingText: {
     marginTop: 12,
     fontSize: 14,
-    color: '#64748b',
+    color: '#94a3b8',
     fontWeight: '500',
   },
   emptyCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 14,
     padding: 24,
     marginTop: 24,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   emptyTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginBottom: 6,
   },
   emptySubtitle: {
     fontSize: 13,
-    color: '#64748b',
+    color: '#94a3b8',
     textAlign: 'center',
     lineHeight: 19,
   },
@@ -988,7 +1133,7 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#60a5fa',
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#1e3a8a',
@@ -1015,24 +1160,24 @@ const styles = StyleSheet.create({
   monthTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   monthCount: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#64748b',
+    color: '#94a3b8',
   },
   monthSubtotal: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#475569',
+    color: '#94a3b8',
   },
   loadMoreButton: {
     marginTop: 8,
     marginBottom: 12,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',
@@ -1041,13 +1186,17 @@ const styles = StyleSheet.create({
   loadMoreText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   endOfListText: {
     textAlign: 'center',
     fontSize: 12,
-    color: '#64748b',
+    color: '#94a3b8',
     paddingVertical: 12,
+  },
+  filterWrap: {
+    marginHorizontal: 16,
+    marginBottom: 10,
   },
   filterRow: {
     flexDirection: 'row',
@@ -1061,9 +1210,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     borderRadius: 10,
     paddingHorizontal: 12,
     height: 40,
@@ -1071,15 +1220,15 @@ const styles = StyleSheet.create({
   filterDropdownText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   filterDropdownPlaceholder: {
-    color: '#64748b',
+    color: '#94a3b8',
     fontWeight: '500',
   },
   filterChevron: {
     fontSize: 14,
-    color: '#64748b',
+    color: '#94a3b8',
   },
   modalBackdrop: {
     flex: 1,
@@ -1090,7 +1239,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   modalSheet: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     paddingHorizontal: 16,
@@ -1107,12 +1256,12 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   modalCloseText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   modalOptionRow: {
     flexDirection: 'row',
@@ -1123,16 +1272,16 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   modalOptionRowSelected: {
-    backgroundColor: '#eef2ff',
+    backgroundColor: '#1e1b4b',
   },
   modalOptionText: {
     fontSize: 15,
     fontWeight: '500',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   modalCheckmark: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
 });

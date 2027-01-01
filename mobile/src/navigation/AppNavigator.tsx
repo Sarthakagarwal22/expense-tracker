@@ -422,8 +422,8 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
     >
       <Stack.Navigator
         screenOptions={{
-          headerStyle: { backgroundColor: '#ffffff' },
-          headerTintColor: '#0f172a',
+          headerStyle: { backgroundColor: '#111827' },
+          headerTintColor: '#f8fafc',
           headerTitleStyle: { fontWeight: '700' },
           headerShadowVisible: false,
         }}
@@ -449,8 +449,8 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
                 <Tab.Navigator
                   screenOptions={{
                     headerShown: false,
-                    tabBarActiveTintColor: '#4f46e5',
-                    tabBarInactiveTintColor: '#64748b',
+                    tabBarActiveTintColor: '#818cf8',
+                    tabBarInactiveTintColor: '#94a3b8',
                     tabBarStyle: {
                       ...styles.tabBar,
                       paddingBottom: tabBottomPadding,
@@ -589,6 +589,7 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
                   user={user}
                   household={household}
                   onOpenAutomation={() => navigation.navigate('Automation')}
+                  onRefresh={onRefreshHouseholds}
                   onLogout={onLogout}
                 />
               )}
@@ -616,6 +617,7 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
                     navigation.navigate('AddExpense', { prefill })
                   }
                   onAutoAddExpense={autoAddParsedExpense}
+                  onRefresh={onRefreshCategories}
                 />
               )}
             </Stack.Screen>
@@ -717,13 +719,13 @@ export const AppNavigator: React.FC<AppNavigatorProps> = ({
 
 const styles = StyleSheet.create({
   tabBar: {
-    backgroundColor: '#ffffff',
-    borderTopColor: '#e2e8f0',
+    backgroundColor: '#111827',
+    borderTopColor: '#1e293b',
     borderTopWidth: 1,
     paddingTop: 6,
   },
   tabLabel: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
   },
   tabIcon: {
@@ -743,7 +745,7 @@ const styles = StyleSheet.create({
   headerBackIcon: {
     fontSize: 22,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
     lineHeight: 24,
   },
   emptyFallback: {
@@ -751,11 +753,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   emptyFallbackText: {
     fontSize: 15,
-    color: '#475569',
+    color: '#94a3b8',
     textAlign: 'center',
   },
 });

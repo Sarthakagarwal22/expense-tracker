@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { ExpenseDetailSkeleton } from '../components/Skeleton';
+import { WebPullToRefresh } from '../components/WebPullToRefresh';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -17,6 +18,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { expensesApi } from '../services/api';
 import { showAlert } from '../services/dialog';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
+import { getCategoryBadgeColors } from '../utils/badgeColors';
 import type {
   Expense,
   ExpenseContributor,
@@ -153,6 +156,7 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
   const [expense, setExpense] = useState<Expense | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const keyboardHeight = useKeyboardHeight();
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [removingUserId, setRemovingUserId] = useState<number | null>(null);
@@ -411,16 +415,23 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 96 : 0}
       >
+        <WebPullToRefresh refreshing={refreshing} onRefresh={() => loadExpense(true)}>
         <ScrollView
           style={styles.flex}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            Platform.OS !== 'ios' &&
+              keyboardHeight > 0 && { paddingBottom: keyboardHeight + 24 },
+          ]}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => void loadExpense(true)}
-              tintColor="#2563eb"
+              tintColor="#818cf8"
             />
           }
         >
@@ -429,15 +440,15 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
               style={[
                 styles.categoryBadge,
                 {
-                  backgroundColor: `${categoryColor}18`,
-                  borderColor: `${categoryColor}40`,
+                  ...getCategoryBadgeColors(categoryColor),
+                  borderWidth: 1.5,
                 },
               ]}
             >
-              <Text style={[styles.categoryBadgeIcon, { color: categoryColor }]}>
+              <Text style={[styles.categoryBadgeIcon, { color: '#f8fafc' }]}>
                 {categoryIcon}
               </Text>
-              <Text style={[styles.categoryBadgeText, { color: categoryColor }]}>
+              <Text style={[styles.categoryBadgeText, { color: '#f8fafc' }]}>
                 {categoryName}
               </Text>
             </View>
@@ -632,7 +643,7 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
                       value={contributorAmount}
                       onChangeText={setContributorAmount}
                       placeholder="0.00"
-                      placeholderTextColor="#94a3b8"
+                      placeholderTextColor="#64748b"
                       keyboardType="decimal-pad"
                       editable={!addingContributor && !deleting}
                     />
@@ -661,6 +672,7 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
           </>
           ) : null}
         </ScrollView>
+        </WebPullToRefresh>
       </KeyboardAvoidingView>
 
       <Modal
@@ -710,7 +722,7 @@ export const ExpenseDetailScreen: React.FC<ExpenseDetailScreenProps> = ({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   confirmBackdrop: {
     flex: 1,
@@ -722,21 +734,21 @@ const styles = StyleSheet.create({
   confirmCard: {
     width: '100%',
     maxWidth: 360,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 16,
     padding: 20,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   confirmTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginBottom: 8,
   },
   confirmMessage: {
     fontSize: 14,
-    color: '#475569',
+    color: '#94a3b8',
     lineHeight: 20,
     marginBottom: 20,
   },
@@ -746,7 +758,7 @@ const styles = StyleSheet.create({
   },
   confirmCancelBtn: {
     flex: 1,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',
@@ -754,7 +766,7 @@ const styles = StyleSheet.create({
   confirmCancelText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#334155',
+    color: '#cbd5e1',
   },
   confirmDeleteBtn: {
     flex: 1,
@@ -785,15 +797,15 @@ const styles = StyleSheet.create({
     marginTop: 12,
     fontSize: 14,
     fontWeight: '500',
-    color: '#64748b',
+    color: '#94a3b8',
   },
   errorStateCard: {
     width: '100%',
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 16,
     padding: 20,
     borderWidth: 1,
-    borderColor: '#fecaca',
+    borderColor: '#7f1d1d',
     alignItems: 'center',
   },
   errorStateTitle: {
@@ -804,12 +816,12 @@ const styles = StyleSheet.create({
   },
   errorStateMessage: {
     fontSize: 14,
-    color: '#dc2626',
+    color: '#f87171',
     textAlign: 'center',
     marginBottom: 16,
   },
   retryButton: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#60a5fa',
     borderRadius: 10,
     paddingHorizontal: 20,
     paddingVertical: 10,
@@ -820,13 +832,13 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   heroCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 16,
     padding: 20,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     alignItems: 'center',
-    shadowColor: '#0f172a',
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 8,
@@ -854,21 +866,21 @@ const styles = StyleSheet.create({
   heroAmount: {
     fontSize: 36,
     fontWeight: '800',
-    color: '#0f172a',
+    color: '#f8fafc',
     letterSpacing: -0.5,
     marginBottom: 8,
   },
   description: {
     fontSize: 17,
     fontWeight: '600',
-    color: '#334155',
+    color: '#cbd5e1',
     textAlign: 'center',
     lineHeight: 23,
   },
   metaDivider: {
     height: 1,
     width: '100%',
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     marginVertical: 16,
   },
   metaRow: {
@@ -879,7 +891,7 @@ const styles = StyleSheet.create({
   },
   metaItem: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -887,7 +899,7 @@ const styles = StyleSheet.create({
   metaLabel: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#64748b',
+    color: '#94a3b8',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
     marginBottom: 3,
@@ -895,7 +907,7 @@ const styles = StyleSheet.create({
   metaValue: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   actionRow: {
     flexDirection: 'row',
@@ -904,7 +916,7 @@ const styles = StyleSheet.create({
   },
   editButton: {
     flex: 1,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#60a5fa',
     borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',
@@ -933,25 +945,25 @@ const styles = StyleSheet.create({
     opacity: 0.65,
   },
   actionErrorBanner: {
-    backgroundColor: '#fef2f2',
+    backgroundColor: '#450a0a',
     borderWidth: 1,
-    borderColor: '#fecaca',
+    borderColor: '#7f1d1d',
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
     marginBottom: 14,
   },
   actionErrorText: {
-    color: '#b91c1c',
+    color: '#f87171',
     fontSize: 13,
     fontWeight: '600',
   },
   sectionCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     marginBottom: 14,
   },
   sectionHeader: {
@@ -963,16 +975,16 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   sectionSubtitle: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#64748b',
+    color: '#94a3b8',
   },
   emptyContributorsText: {
     fontSize: 13,
-    color: '#64748b',
+    color: '#94a3b8',
     paddingVertical: 8,
   },
   contributorRow: {
@@ -980,7 +992,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    borderBottomColor: '#1f2937',
   },
   contributorRowLast: {
     borderBottomWidth: 0,
@@ -990,9 +1002,9 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: '#eff6ff',
+    backgroundColor: '#172554',
     borderWidth: 1,
-    borderColor: '#bfdbfe',
+    borderColor: '#1d4ed8',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 10,
@@ -1000,7 +1012,7 @@ const styles = StyleSheet.create({
   contributorAvatarText: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#2563eb',
+    color: '#60a5fa',
   },
   contributorInfo: {
     flex: 1,
@@ -1009,11 +1021,11 @@ const styles = StyleSheet.create({
   contributorName: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   contributorEmail: {
     fontSize: 12,
-    color: '#64748b',
+    color: '#94a3b8',
     marginTop: 1,
   },
   contributorRight: {
@@ -1023,12 +1035,12 @@ const styles = StyleSheet.create({
   contributorAmount: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   removeButton: {
-    backgroundColor: '#fef2f2',
+    backgroundColor: '#450a0a',
     borderWidth: 1,
-    borderColor: '#fecaca',
+    borderColor: '#7f1d1d',
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 4,
@@ -1038,17 +1050,17 @@ const styles = StyleSheet.create({
   removeButtonText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#dc2626',
+    color: '#f87171',
   },
   emptyAddText: {
     fontSize: 13,
-    color: '#64748b',
+    color: '#94a3b8',
     marginTop: 8,
   },
   inputLabel: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#475569',
+    color: '#94a3b8',
     marginTop: 12,
     marginBottom: 8,
   },
@@ -1061,21 +1073,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
   },
   memberChipSelected: {
-    backgroundColor: '#eff6ff',
-    borderColor: '#2563eb',
+    backgroundColor: '#172554',
+    borderColor: '#60a5fa',
   },
   memberChipName: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#334155',
+    color: '#cbd5e1',
   },
   memberChipNameSelected: {
-    color: '#1d4ed8',
+    color: '#93c5fd',
   },
   addInputRow: {
     flexDirection: 'row',
@@ -1086,9 +1098,9 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
     borderRadius: 10,
     paddingHorizontal: 12,
     height: 44,
@@ -1096,18 +1108,18 @@ const styles = StyleSheet.create({
   currencyPrefix: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#64748b',
+    color: '#94a3b8',
     marginRight: 4,
   },
   amountInput: {
     flex: 1,
     fontSize: 15,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
     paddingVertical: 0,
   },
   addButton: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#60a5fa',
     borderRadius: 10,
     height: 44,
     paddingHorizontal: 20,

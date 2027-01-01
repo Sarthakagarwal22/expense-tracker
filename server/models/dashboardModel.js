@@ -1,4 +1,9 @@
 const { query } = require('../config/database');
+const {
+  getSalaryMonthForDate,
+  getSalaryMonthRange,
+  shiftCalendarMonth,
+} = require('../services/salaryMonth');
 
 const UNCATEGORIZED_DEFAULTS = {
   name: 'Uncategorized',
@@ -153,7 +158,7 @@ async function getHouseholdStats(householdId, { startDate, endDate } = {}) {
     LEFT JOIN spend_agg s ON s.category_id = cb.category_id
     WHERE cb.household_id = $1
     ORDER BY percentage DESC, spent DESC, c.name ASC
-    LIMIT 5
+    LIMIT 3
   `;
 
   const [totalsResult, categoryResult, contributionsResult, budgetAlertsResult] =
@@ -320,17 +325,68 @@ async function getHouseholdSummary(
     LIMIT 10
   `;
 
-  const [trendsResult, recentExpensesResult] = await Promise.all([
-    query(trendsSql, [householdId, labelFormat, endDate || null]),
+  const [trends, recentExpensesResult] = await Promise.all([
+    normalizedPeriod === 'monthly'
+      ? (async () => {
+          const anchor = getSalaryMonthForDate(endDate || new Date());
+          const buckets = [];
+          const bucketMap = new Map();
+          for (let i = stepsBack; i >= 0; i -= 1) {
+            const { year, month } = shiftCalendarMonth(anchor.year, anchor.month, -i);
+            const key = `${year}-${String(month).padStart(2, '0')}`;
+            const label = new Date(year, month - 1, 1).toLocaleDateString('en-US', {
+              month: 'short',
+              year: '2-digit',
+            });
+            const entry = {
+              label,
+              period_start: `${key}-01`,
+              total: 0,
+              count: 0,
+            };
+            buckets.push(entry);
+            bucketMap.set(key, entry);
+          }
+
+          const first = shiftCalendarMonth(anchor.year, anchor.month, -stepsBack);
+          const rangeStart = getSalaryMonthRange(first.year, first.month).startDate;
+          const rangeEnd = getSalaryMonthRange(anchor.year, anchor.month).endDate;
+
+          const { rows } = await query(
+            `SELECT TO_CHAR(e.date, 'YYYY-MM-DD') AS date_str, e.amount::float AS amount
+             FROM expenses e
+             WHERE e.household_id = $1
+               AND e.date >= $2::date
+               AND e.date <= $3::date`,
+            [householdId, rangeStart, rangeEnd]
+          );
+
+          for (const row of rows) {
+            const { year, month } = getSalaryMonthForDate(row.date_str);
+            const key = `${year}-${String(month).padStart(2, '0')}`;
+            const bucket = bucketMap.get(key);
+            if (bucket) {
+              bucket.total += Number(row.amount || 0);
+              bucket.count += 1;
+            }
+          }
+
+          return buckets.map((b) => ({
+            ...b,
+            total: Math.round(b.total * 100) / 100,
+          }));
+        })()
+      : query(trendsSql, [householdId, labelFormat, endDate || null]).then(
+          (res) =>
+            res.rows.map((row) => ({
+              label: row.label,
+              period_start: row.period_start,
+              total: Number(row.total || 0),
+              count: Number(row.count || 0),
+            }))
+        ),
     query(recentExpensesSql, recentParams),
   ]);
-
-  const trends = trendsResult.rows.map((row) => ({
-    label: row.label,
-    period_start: row.period_start,
-    total: Number(row.total || 0),
-    count: Number(row.count || 0),
-  }));
 
   const recentExpenses = recentExpensesResult.rows.map(formatRecentExpense);
 

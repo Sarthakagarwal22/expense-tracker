@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
+  RefreshControl,
   ScrollView,
   Share,
   StyleSheet,
@@ -11,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { WebPullToRefresh } from '../components/WebPullToRefresh';
 import * as Linking from 'expo-linking';
 import {
   API_BASE_URL,
@@ -23,6 +25,7 @@ import {
   toExpensePrefill,
 } from '../services/notificationParser';
 import { confirmAction, showAlert } from '../services/dialog';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import type {
   Category,
   ExpensePrefill,
@@ -35,6 +38,7 @@ export interface AutomationScreenProps {
   categories: Category[];
   onUseParsedExpense: (prefill: ExpensePrefill) => void;
   onAutoAddExpense?: (parsed: ParsedBankExpense) => Promise<number | null>;
+  onRefresh?: () => Promise<void>;
 }
 
 /**
@@ -49,7 +53,10 @@ export const AutomationScreen: React.FC<AutomationScreenProps> = ({
   categories,
   onUseParsedExpense,
   onAutoAddExpense,
+  onRefresh,
 }) => {
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const keyboardHeight = useKeyboardHeight();
   const [sampleSender, setSampleSender] = useState<string>(
     SAMPLE_BANK_MESSAGES[0].sender
   );
@@ -82,6 +89,18 @@ export const AutomationScreen: React.FC<AutomationScreenProps> = ({
   useEffect(() => {
     void loadTokens();
   }, [loadTokens]);
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        loadTokens(),
+        onRefresh ? onRefresh() : Promise.resolve(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadTokens, onRefresh]);
 
   const copyOrShare = async (value: string, label: string) => {
     if (
@@ -185,9 +204,21 @@ export const AutomationScreen: React.FC<AutomationScreenProps> = ({
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom', 'left', 'right']}>
+      <WebPullToRefresh refreshing={refreshing} onRefresh={handleRefresh}>
       <ScrollView
-        contentContainerStyle={styles.container}
+        contentContainerStyle={[
+          styles.container,
+          keyboardHeight > 0 && { paddingBottom: keyboardHeight + 32 },
+        ]}
         keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void handleRefresh()}
+            tintColor="#818cf8"
+            colors={['#4f46e5']}
+          />
+        }
       >
         <View style={styles.privacyBanner}>
           <Text style={styles.privacyTitle}>
@@ -422,7 +453,7 @@ export const AutomationScreen: React.FC<AutomationScreenProps> = ({
           {loadingTokens ? (
             <ActivityIndicator
               size="small"
-              color="#4f46e5"
+              color="#818cf8"
               style={{ marginTop: 10 }}
             />
           ) : tokens.length > 0 ? (
@@ -485,7 +516,7 @@ export const AutomationScreen: React.FC<AutomationScreenProps> = ({
             value={sampleSender}
             onChangeText={setSampleSender}
             placeholder="e.g. JD-HDFCBK-S (leave blank for unverified)"
-            placeholderTextColor="#94a3b8"
+            placeholderTextColor="#64748b"
             autoCapitalize="characters"
             autoCorrect={false}
           />
@@ -497,7 +528,7 @@ export const AutomationScreen: React.FC<AutomationScreenProps> = ({
             onChangeText={setSampleText}
             multiline
             placeholder="Paste bank SMS or email notification here..."
-            placeholderTextColor="#94a3b8"
+            placeholderTextColor="#64748b"
             textAlignVertical="top"
           />
 
@@ -597,6 +628,7 @@ export const AutomationScreen: React.FC<AutomationScreenProps> = ({
           </View>
         </View>
       </ScrollView>
+      </WebPullToRefresh>
     </SafeAreaView>
   );
 };
@@ -604,7 +636,7 @@ export const AutomationScreen: React.FC<AutomationScreenProps> = ({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   container: {
     padding: 16,
@@ -612,9 +644,9 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   privacyBanner: {
-    backgroundColor: '#f0fdf4',
+    backgroundColor: '#052e16',
     borderWidth: 1,
-    borderColor: '#bbf7d0',
+    borderColor: '#166534',
     borderRadius: 12,
     padding: 14,
     gap: 4,
@@ -626,12 +658,12 @@ const styles = StyleSheet.create({
   },
   privacyText: {
     fontSize: 12,
-    color: '#15803d',
+    color: '#4ade80',
     lineHeight: 18,
   },
   tabSwitch: {
     flexDirection: 'row',
-    backgroundColor: '#e2e8f0',
+    backgroundColor: '#1e293b',
     borderRadius: 10,
     padding: 3,
     gap: 4,
@@ -643,38 +675,38 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   tabBtnActive: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
   },
   tabBtnText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#475569',
+    color: '#94a3b8',
   },
   tabBtnTextActive: {
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   card: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 14,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     gap: 10,
   },
   cardTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   cardDesc: {
     fontSize: 13,
-    color: '#64748b',
+    color: '#94a3b8',
     lineHeight: 19,
   },
   newTokenBox: {
-    backgroundColor: '#fefce8',
+    backgroundColor: '#422006',
     borderWidth: 1,
-    borderColor: '#fde047',
+    borderColor: '#854d0e',
     borderRadius: 10,
     padding: 10,
     gap: 6,
@@ -682,10 +714,10 @@ const styles = StyleSheet.create({
   newTokenLabel: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#854d0e',
+    color: '#fbbf24',
   },
   generateTokenBtn: {
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#818cf8',
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',
@@ -704,9 +736,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -715,17 +747,17 @@ const styles = StyleSheet.create({
   tokenTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   tokenMeta: {
     fontSize: 11,
-    color: '#64748b',
+    color: '#94a3b8',
     marginTop: 2,
   },
   revokeBtn: {
-    backgroundColor: '#fef2f2',
+    backgroundColor: '#450a0a',
     borderWidth: 1,
-    borderColor: '#fecaca',
+    borderColor: '#7f1d1d',
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 6,
@@ -733,7 +765,7 @@ const styles = StyleSheet.create({
   revokeBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#dc2626',
+    color: '#f87171',
   },
   stepList: {
     gap: 8,
@@ -741,22 +773,22 @@ const styles = StyleSheet.create({
   },
   stepItem: {
     fontSize: 13,
-    color: '#334155',
+    color: '#cbd5e1',
     lineHeight: 19,
   },
   bold: {
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   mono: {
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     fontSize: 12,
-    color: '#4338ca',
+    color: '#a5b4fc',
   },
   fieldLabel: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#475569',
+    color: '#94a3b8',
     textTransform: 'uppercase',
     letterSpacing: 0.3,
     marginTop: 4,
@@ -766,9 +798,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -777,21 +809,21 @@ const styles = StyleSheet.create({
     flex: 1,
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     fontSize: 12,
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   copyLink: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   sampleRow: {
     gap: 8,
     paddingVertical: 4,
   },
   sampleChip: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -799,28 +831,28 @@ const styles = StyleSheet.create({
   sampleChipText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#334155',
+    color: '#cbd5e1',
   },
   senderInput: {
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 9,
     fontSize: 13,
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    color: '#0f172a',
-    backgroundColor: '#f8fafc',
+    color: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   textArea: {
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
     borderRadius: 10,
     padding: 12,
     minHeight: 84,
     fontSize: 13,
-    color: '#0f172a',
-    backgroundColor: '#f8fafc',
+    color: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   resultBox: {
     borderRadius: 10,
@@ -829,12 +861,12 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   resultBoxValid: {
-    backgroundColor: '#eef2ff',
-    borderColor: '#c7d2fe',
+    backgroundColor: '#1e1b4b',
+    borderColor: '#4338ca',
   },
   resultBoxIgnored: {
-    backgroundColor: '#f8fafc',
-    borderColor: '#e2e8f0',
+    backgroundColor: '#0b1120',
+    borderColor: '#1e293b',
   },
   resultRow: {
     flexDirection: 'row',
@@ -849,12 +881,12 @@ const styles = StyleSheet.create({
   resultBadgeIgnored: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#64748b',
+    color: '#94a3b8',
   },
   confidenceText: {
     fontSize: 10,
     fontWeight: '700',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   parsedGrid: {
     flexDirection: 'row',
@@ -863,29 +895,29 @@ const styles = StyleSheet.create({
   },
   parsedCell: {
     width: '48%',
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 8,
     padding: 8,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   parsedLabel: {
     fontSize: 11,
-    color: '#64748b',
+    color: '#94a3b8',
   },
   parsedValue: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginTop: 2,
   },
   accountHint: {
     fontSize: 12,
-    color: '#475569',
+    color: '#94a3b8',
   },
   ignoredReason: {
     fontSize: 13,
-    color: '#475569',
+    color: '#94a3b8',
   },
   autoAddButton: {
     backgroundColor: '#16a34a',
@@ -898,7 +930,7 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   applyButton: {
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#818cf8',
     borderRadius: 8,
     paddingVertical: 11,
     alignItems: 'center',

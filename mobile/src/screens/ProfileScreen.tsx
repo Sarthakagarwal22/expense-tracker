@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Image,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { WebPullToRefresh } from '../components/WebPullToRefresh';
 import { confirmAction, showAlert } from '../services/dialog';
 import {
   getNotificationPermissionStatus,
@@ -22,6 +24,7 @@ export interface ProfileScreenProps {
   user: User;
   household: Household | null;
   onOpenAutomation: () => void;
+  onRefresh?: () => Promise<void>;
   onLogout: () => void;
 }
 
@@ -35,8 +38,22 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   user,
   household,
   onOpenAutomation,
+  onRefresh,
   onLogout,
 }) => {
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        getNotificationPermissionStatus().then(setNotifStatus),
+        onRefresh ? onRefresh() : Promise.resolve(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
   const [notifStatus, setNotifStatus] =
     useState<NotificationPermissionStatus>('default');
   const [notifBusy, setNotifBusy] = useState(false);
@@ -102,7 +119,18 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom', 'left', 'right']}>
-      <ScrollView contentContainerStyle={styles.container}>
+      <WebPullToRefresh refreshing={refreshing} onRefresh={handleRefresh}>
+      <ScrollView
+        contentContainerStyle={styles.container}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void handleRefresh()}
+            tintColor="#818cf8"
+            colors={['#4f46e5']}
+          />
+        }
+      >
         <View style={styles.profileCard}>
           {user.picture ? (
             <Image source={{ uri: user.picture }} style={styles.avatarImage} />
@@ -233,6 +261,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           <Text style={styles.logoutButtonText}>Logout</Text>
         </TouchableOpacity>
       </ScrollView>
+      </WebPullToRefresh>
     </SafeAreaView>
   );
 };
@@ -240,7 +269,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   container: {
     padding: 16,
@@ -248,13 +277,13 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   profileCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 16,
     paddingVertical: 28,
     paddingHorizontal: 20,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   avatarImage: {
     width: 84,
@@ -266,7 +295,7 @@ const styles = StyleSheet.create({
     width: 84,
     height: 84,
     borderRadius: 42,
-    backgroundColor: '#e0e7ff',
+    backgroundColor: '#312e81',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 14,
@@ -274,23 +303,23 @@ const styles = StyleSheet.create({
   avatarText: {
     fontSize: 34,
     fontWeight: '700',
-    color: '#4338ca',
+    color: '#a5b4fc',
   },
   userName: {
     fontSize: 22,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginBottom: 4,
     textAlign: 'center',
   },
   userEmail: {
     fontSize: 14,
-    color: '#64748b',
+    color: '#94a3b8',
     textAlign: 'center',
   },
   householdBadge: {
     marginTop: 12,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 999,
@@ -298,20 +327,20 @@ const styles = StyleSheet.create({
   householdBadgeText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#334155',
+    color: '#cbd5e1',
   },
   sectionCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     gap: 12,
   },
   sectionTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   sectionHeaderRow: {
     flexDirection: 'row',
@@ -325,29 +354,29 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   statusGranted: {
-    backgroundColor: '#dcfce7',
+    backgroundColor: '#14532d',
   },
   statusDenied: {
-    backgroundColor: '#fee2e2',
+    backgroundColor: '#7f1d1d',
   },
   statusDefault: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
   },
   statusBadgeText: {
     fontSize: 11,
     fontWeight: '700',
   },
   statusGrantedText: {
-    color: '#15803d',
+    color: '#4ade80',
   },
   statusDeniedText: {
-    color: '#b91c1c',
+    color: '#f87171',
   },
   statusDefaultText: {
-    color: '#475569',
+    color: '#94a3b8',
   },
   notifPrimaryBtn: {
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#818cf8',
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
@@ -359,36 +388,36 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   notifSecondaryBtn: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   notifSecondaryBtnText: {
-    color: '#0f172a',
+    color: '#f8fafc',
     fontSize: 14,
     fontWeight: '600',
   },
   notifHint: {
     fontSize: 12,
-    color: '#b91c1c',
+    color: '#f87171',
     lineHeight: 17,
   },
   sectionDesc: {
     fontSize: 13,
-    color: '#64748b',
+    color: '#94a3b8',
     lineHeight: 19,
   },
   automationButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#eef2ff',
+    backgroundColor: '#1e1b4b',
     borderWidth: 1,
-    borderColor: '#c7d2fe',
+    borderColor: '#4338ca',
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 14,
@@ -405,23 +434,23 @@ const styles = StyleSheet.create({
   automationTitle: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#312e81',
+    color: '#a5b4fc',
   },
   automationSubtitle: {
     fontSize: 12,
-    color: '#4338ca',
+    color: '#a5b4fc',
     marginTop: 2,
   },
   chevron: {
     fontSize: 22,
-    color: '#4338ca',
+    color: '#a5b4fc',
     fontWeight: '600',
     marginLeft: 8,
   },
   logoutButton: {
-    backgroundColor: '#fef2f2',
+    backgroundColor: '#450a0a',
     borderWidth: 1,
-    borderColor: '#fecaca',
+    borderColor: '#7f1d1d',
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
@@ -431,6 +460,6 @@ const styles = StyleSheet.create({
   logoutButtonText: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#dc2626',
+    color: '#f87171',
   },
 });

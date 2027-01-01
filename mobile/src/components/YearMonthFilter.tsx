@@ -7,6 +7,14 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import {
+  formatSalaryRangeShort,
+  getCurrentSalaryYearMonth,
+  getSalaryMonthRange,
+  getSalaryYearRange,
+} from '../../../shared/salaryMonth';
+
+export { getCurrentSalaryYearMonth };
 
 export const CURRENT_YEAR = new Date().getFullYear();
 export const YEAR_OPTIONS = Array.from({ length: 6 }, (_, i) =>
@@ -36,18 +44,9 @@ export function getYearMonthDateRange(
   }
   const year = Number(selectedYear || CURRENT_YEAR);
   if (selectedMonth) {
-    const month = Number(selectedMonth);
-    const lastDay = new Date(year, month, 0).getDate();
-    const mm = String(month).padStart(2, '0');
-    return {
-      startDate: `${year}-${mm}-01`,
-      endDate: `${year}-${mm}-${String(lastDay).padStart(2, '0')}`,
-    };
+    return getSalaryMonthRange(year, Number(selectedMonth));
   }
-  return {
-    startDate: `${year}-01-01`,
-    endDate: `${year}-12-31`,
-  };
+  return getSalaryYearRange(year);
 }
 
 export interface YearMonthFilterProps {
@@ -68,9 +67,44 @@ export const YearMonthFilter: React.FC<YearMonthFilterProps> = ({
   const monthLabel =
     MONTH_OPTIONS.find((m) => m.value === month)?.label || 'All Months';
 
+  const shiftMonth = (delta: -1 | 1) => {
+    const baseYear = Number(year || CURRENT_YEAR);
+    if (!month) {
+      onChangeYear(String(baseYear));
+      onChangeMonth(delta === -1 ? '12' : '1');
+      return;
+    }
+    const currentMonth = Number(month);
+    const nextDate = new Date(baseYear, currentMonth - 1 + delta, 1);
+    onChangeYear(String(nextDate.getFullYear()));
+    onChangeMonth(String(nextDate.getMonth() + 1));
+  };
+
+  const yearChoices = Array.from(
+    new Set([
+      ...(year && /^\d{4}$/.test(year) ? [year] : []),
+      ...YEAR_OPTIONS,
+    ])
+  ).sort((a, b) => Number(b) - Number(a));
+
+  const cycleLabel =
+    month && /^\d+$/.test(month)
+      ? formatSalaryRangeShort(Number(year || CURRENT_YEAR), Number(month))
+      : null;
+
   return (
     <>
       <View style={styles.filterRow}>
+        <TouchableOpacity
+          style={styles.arrowBtn}
+          onPress={() => shiftMonth(-1)}
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel="Previous month"
+        >
+          <Text style={styles.arrowText}>‹</Text>
+        </TouchableOpacity>
+
         <TouchableOpacity
           style={styles.filterDropdown}
           onPress={() => setPickerType('year')}
@@ -102,7 +136,21 @@ export const YearMonthFilter: React.FC<YearMonthFilterProps> = ({
           </Text>
           <Text style={styles.filterChevron}>▾</Text>
         </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.arrowBtn}
+          onPress={() => shiftMonth(1)}
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel="Next month"
+        >
+          <Text style={styles.arrowText}>›</Text>
+        </TouchableOpacity>
       </View>
+
+      {cycleLabel ? (
+        <Text style={styles.cycleHint}>Cycle: {cycleLabel}</Text>
+      ) : null}
 
       <Modal
         visible={pickerType !== null}
@@ -130,7 +178,7 @@ export const YearMonthFilter: React.FC<YearMonthFilterProps> = ({
                 pickerType === 'year'
                   ? [
                       { value: '', label: 'All Years' },
-                      ...YEAR_OPTIONS.map((yr) => ({ value: yr, label: yr })),
+                      ...yearChoices.map((yr) => ({ value: yr, label: yr })),
                     ]
                   : [{ value: '', label: 'All Months' }, ...MONTH_OPTIONS]
               }
@@ -179,14 +227,37 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  arrowBtn: {
+    width: 38,
+    height: 40,
+    backgroundColor: '#111827',
+    borderWidth: 1,
+    borderColor: '#1e293b',
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  arrowText: {
+    fontSize: 22,
+    lineHeight: 24,
+    fontWeight: '600',
+    color: '#f8fafc',
+  },
+  cycleHint: {
+    marginTop: 4,
+    fontSize: 11,
+    fontWeight: '500',
+    color: '#94a3b8',
+    textAlign: 'center',
+  },
   filterDropdown: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     borderRadius: 10,
     paddingHorizontal: 12,
     height: 40,
@@ -194,15 +265,15 @@ const styles = StyleSheet.create({
   filterDropdownText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   filterDropdownPlaceholder: {
-    color: '#64748b',
+    color: '#94a3b8',
     fontWeight: '500',
   },
   filterChevron: {
     fontSize: 14,
-    color: '#64748b',
+    color: '#94a3b8',
   },
   modalBackdrop: {
     flex: 1,
@@ -213,7 +284,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   modalSheet: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     paddingHorizontal: 16,
@@ -230,12 +301,12 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   modalCloseText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   modalOptionRow: {
     flexDirection: 'row',
@@ -246,16 +317,16 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   modalOptionRowSelected: {
-    backgroundColor: '#eef2ff',
+    backgroundColor: '#1e1b4b',
   },
   modalOptionText: {
     fontSize: 15,
     fontWeight: '500',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   modalCheckmark: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
 });

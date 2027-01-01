@@ -18,11 +18,15 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   YearMonthFilter,
+  getCurrentSalaryYearMonth,
   getYearMonthDateRange,
 } from '../components/YearMonthFilter';
 import { BudgetListSkeleton } from '../components/Skeleton';
+import { WebPullToRefresh } from '../components/WebPullToRefresh';
 import { categoriesApi } from '../services/api';
 import { showAlert } from '../services/dialog';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
+import { getCategoryBadgeColors } from '../utils/badgeColors';
 import type { Category, Household } from '../types';
 
 export interface CategoriesScreenProps {
@@ -100,14 +104,15 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
   onRefresh,
 }) => {
   const [selectedYear, setSelectedYear] = useState<string>(() =>
-    String(new Date().getFullYear())
+    String(getCurrentSalaryYearMonth().year)
   );
   const [selectedMonth, setSelectedMonth] = useState<string>(() =>
-    String(new Date().getMonth() + 1)
+    String(getCurrentSalaryYearMonth().month)
   );
   const [budgetCategories, setBudgetCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const keyboardHeight = useKeyboardHeight();
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [name, setName] = useState('');
   const [color, setColor] = useState(PRESET_COLORS[0]);
@@ -184,12 +189,16 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
       const bHas = b.budget != null && b.budget > 0;
       if (aHas && !bHas) return -1;
       if (!aHas && bHas) return 1;
+      const aSpent = Number(a.spent ?? 0);
+      const bSpent = Number(b.spent ?? 0);
       if (aHas && bHas) {
-        return (
-          (b.spent ?? 0) / (b.budget as number) -
-          (a.spent ?? 0) / (a.budget as number)
-        );
+        const pctDiff =
+          bSpent / Number(b.budget) - aSpent / Number(a.budget);
+        if (Math.abs(pctDiff) > 0.0001) return pctDiff;
+        if (bSpent !== aSpent) return bSpent - aSpent;
+        return a.name.localeCompare(b.name);
       }
+      if (bSpent !== aSpent) return bSpent - aSpent;
       return a.name.localeCompare(b.name);
     });
   }, [activeCategories]);
@@ -334,13 +343,14 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
         </View>
       </View>
 
+      <WebPullToRefresh refreshing={refreshing} onRefresh={handleRefresh}>
       <ScrollView
         contentContainerStyle={styles.container}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void handleRefresh()}
-            tintColor="#4f46e5"
+            tintColor="#818cf8"
           />
         }
       >
@@ -394,7 +404,10 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
                   <View
                     style={[
                       styles.iconDot,
-                      { backgroundColor: `${category.color || '#6366f1'}22` },
+                      {
+                        ...getCategoryBadgeColors(category.color),
+                        borderWidth: 1.5,
+                      },
                     ]}
                   >
                     <Text style={styles.iconEmoji}>{category.icon || '📦'}</Text>
@@ -468,6 +481,7 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
           </>
         )}
       </ScrollView>
+      </WebPullToRefresh>
 
       {/* Create / Edit Category & Budget Modal */}
       <Modal
@@ -476,10 +490,20 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
         animationType="slide"
         onRequestClose={() => setFormVisible(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            style={styles.modalSheet}
+        <View
+          style={[
+            styles.modalBackdrop,
+            keyboardHeight > 0 && { paddingBottom: keyboardHeight },
+          ]}
+        >
+          <View
+            style={[
+              styles.modalSheet,
+              keyboardHeight > 0 && {
+                maxHeight: '85%',
+                paddingBottom: 12,
+              },
+            ]}
           >
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
@@ -503,7 +527,7 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
                     value={name}
                     onChangeText={setName}
                     placeholder="e.g. Pet Care, Subscriptions"
-                    placeholderTextColor="#94a3b8"
+                    placeholderTextColor="#64748b"
                     maxLength={50}
                   />
                 </>
@@ -520,7 +544,7 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
                 value={budgetInput}
                 onChangeText={setBudgetInput}
                 placeholder="e.g. 5000 (blank = no limit)"
-                placeholderTextColor="#94a3b8"
+                placeholderTextColor="#64748b"
                 keyboardType="decimal-pad"
               />
 
@@ -560,7 +584,7 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
                       value={icon}
                       onChangeText={setIcon}
                       placeholder="😀"
-                      placeholderTextColor="#94a3b8"
+                      placeholderTextColor="#64748b"
                       maxLength={8}
                       accessibilityLabel="Custom emoji"
                     />
@@ -582,7 +606,7 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
                 )}
               </TouchableOpacity>
             </ScrollView>
-          </KeyboardAvoidingView>
+          </View>
         </View>
       </Modal>
 
@@ -676,15 +700,15 @@ export const CategoriesScreen: React.FC<CategoriesScreenProps> = ({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   header: {
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
+    borderBottomColor: '#1f2937',
+    backgroundColor: '#0b1120',
   },
   headerRow: {
     flexDirection: 'row',
@@ -697,15 +721,15 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   subtitle: {
     fontSize: 13,
-    color: '#64748b',
+    color: '#94a3b8',
     marginTop: 2,
   },
   addBtn: {
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#818cf8',
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 9,
@@ -722,10 +746,10 @@ const styles = StyleSheet.create({
   },
   summaryCard: {
     flexDirection: 'row',
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     padding: 14,
     alignItems: 'center',
   },
@@ -736,25 +760,25 @@ const styles = StyleSheet.create({
   summaryDivider: {
     width: 1,
     height: 32,
-    backgroundColor: '#e2e8f0',
+    backgroundColor: '#1e293b',
   },
   summaryLabel: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#64748b',
+    color: '#94a3b8',
     textAlign: 'center',
   },
   summaryValue: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginTop: 3,
   },
   card: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     padding: 14,
     gap: 10,
   },
@@ -786,11 +810,11 @@ const styles = StyleSheet.create({
   catName: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   catMeta: {
     fontSize: 12,
-    color: '#64748b',
+    color: '#94a3b8',
     marginTop: 1,
   },
   actionsRow: {
@@ -801,20 +825,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
-    backgroundColor: '#eef2ff',
+    backgroundColor: '#1e1b4b',
   },
   actionPillText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   deletePill: {
-    backgroundColor: '#fef2f2',
+    backgroundColor: '#450a0a',
   },
   deletePillText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#dc2626',
+    color: '#f87171',
   },
   progressSection: {
     gap: 6,
@@ -826,11 +850,11 @@ const styles = StyleSheet.create({
   },
   progressText: {
     fontSize: 12,
-    color: '#475569',
+    color: '#94a3b8',
   },
   bold: {
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   pctText: {
     fontSize: 12,
@@ -839,7 +863,7 @@ const styles = StyleSheet.create({
   progressTrack: {
     height: 8,
     borderRadius: 999,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     overflow: 'hidden',
   },
   progressFill: {
@@ -848,7 +872,7 @@ const styles = StyleSheet.create({
   },
   noBudgetText: {
     fontSize: 12,
-    color: '#64748b',
+    color: '#94a3b8',
   },
   modalBackdrop: {
     flex: 1,
@@ -856,7 +880,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   modalSheet: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     padding: 18,
@@ -872,35 +896,35 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   modalClose: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   defaultNote: {
     fontSize: 13,
-    color: '#64748b',
+    color: '#94a3b8',
     marginBottom: 12,
     lineHeight: 19,
   },
   fieldLabel: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#334155',
+    color: '#cbd5e1',
     marginBottom: 6,
     marginTop: 10,
   },
   input: {
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 15,
-    color: '#0f172a',
-    backgroundColor: '#f8fafc',
+    color: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   swatchRow: {
     flexDirection: 'row',
@@ -927,14 +951,14 @@ const styles = StyleSheet.create({
     height: 40,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   emojiBtnSelected: {
-    borderColor: '#4f46e5',
-    backgroundColor: '#eef2ff',
+    borderColor: '#818cf8',
+    backgroundColor: '#1e1b4b',
   },
   emojiChoice: {
     fontSize: 18,
@@ -944,14 +968,14 @@ const styles = StyleSheet.create({
     height: 40,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    backgroundColor: '#ffffff',
+    borderColor: '#334155',
+    backgroundColor: '#111827',
     textAlign: 'center',
     fontSize: 18,
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   saveBtn: {
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#818cf8',
     borderRadius: 10,
     paddingVertical: 13,
     alignItems: 'center',
@@ -977,22 +1001,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 10,
     marginBottom: 4,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   reassignRowSelected: {
-    backgroundColor: '#eef2ff',
+    backgroundColor: '#1e1b4b',
     borderWidth: 1,
-    borderColor: '#c7d2fe',
+    borderColor: '#4338ca',
   },
   reassignText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   checkmark: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   deleteFooter: {
     flexDirection: 'row',
@@ -1003,12 +1027,12 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
   },
   cancelBtnText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#334155',
+    color: '#cbd5e1',
   },
   confirmDeleteBtn: {
     flex: 1,

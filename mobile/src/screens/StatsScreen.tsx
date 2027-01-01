@@ -15,14 +15,17 @@ import {
 } from '../components/DashboardCharts';
 import {
   YearMonthFilter,
+  getCurrentSalaryYearMonth,
   getYearMonthDateRange,
 } from '../components/YearMonthFilter';
+import { getSalaryMonthRange } from '../../../shared/salaryMonth';
 import {
   StatsCategorySkeleton,
   StatsContributorsSkeleton,
   StatsKpiSkeleton,
   StatsTrendSkeleton,
 } from '../components/Skeleton';
+import { WebPullToRefresh } from '../components/WebPullToRefresh';
 import {
   cacheStats,
   cacheSummary,
@@ -62,14 +65,14 @@ function getTrendWindowEndDate(
     target.setDate(target.getDate() - windowOffset * 7);
     return formatIsoDate(target);
   }
-  const target = new Date(now.getFullYear(), now.getMonth() - windowOffset, 1);
-  const lastDay = new Date(
-    target.getFullYear(),
-    target.getMonth() + 1,
-    0
-  ).getDate();
-  target.setDate(lastDay);
-  return formatIsoDate(target);
+  const currentSalary = getCurrentSalaryYearMonth();
+  const target = new Date(
+    currentSalary.year,
+    currentSalary.month - 1 - windowOffset,
+    1
+  );
+  return getSalaryMonthRange(target.getFullYear(), target.getMonth() + 1)
+    .endDate;
 }
 
 function clampPercentage(value: number): number {
@@ -101,8 +104,12 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
   household,
   refreshKey = 0,
 }) => {
-  const [selectedYear, setSelectedYear] = useState<string>(() => String(new Date().getFullYear()));
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => String(new Date().getMonth() + 1));
+  const [selectedYear, setSelectedYear] = useState<string>(() =>
+    String(getCurrentSalaryYearMonth().year)
+  );
+  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
+    String(getCurrentSalaryYearMonth().month)
+  );
   const [period, setPeriod] = useState<'monthly' | 'weekly'>('monthly');
   const [trendOffset, setTrendOffset] = useState<number>(0);
 
@@ -315,7 +322,7 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
           <View
             style={[
               styles.progressFill,
-              { width: `${widthPercent}%`, backgroundColor: '#4f46e5' },
+              { width: `${widthPercent}%`, backgroundColor: '#818cf8' },
             ]}
           />
         </View>
@@ -343,13 +350,14 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
         </View>
       </View>
 
+      <WebPullToRefresh refreshing={refreshing} onRefresh={handlePullToRefresh}>
       <ScrollView
         contentContainerStyle={styles.container}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void handlePullToRefresh()}
-            tintColor="#4f46e5"
+            tintColor="#818cf8"
           />
         }
       >
@@ -513,6 +521,7 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
           </View>
         ) : null}
       </ScrollView>
+      </WebPullToRefresh>
     </SafeAreaView>
   );
 };
@@ -520,15 +529,15 @@ export const StatsScreen: React.FC<StatsScreenProps> = ({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   staticHeader: {
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 10,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: '#1f2937',
   },
   staticFilterWrap: {
     marginTop: 10,
@@ -541,16 +550,16 @@ const styles = StyleSheet.create({
   pageTitle: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   pageSubtitle: {
     fontSize: 13,
-    color: '#64748b',
+    color: '#94a3b8',
     marginTop: 2,
   },
   errorBanner: {
-    backgroundColor: '#fef2f2',
-    color: '#dc2626',
+    backgroundColor: '#450a0a',
+    color: '#f87171',
     borderRadius: 10,
     padding: 12,
     fontSize: 13,
@@ -562,16 +571,16 @@ const styles = StyleSheet.create({
   },
   kpiCard: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 12,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   kpiLabel: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#64748b',
+    color: '#94a3b8',
     textTransform: 'uppercase',
     letterSpacing: 0.3,
     marginBottom: 4,
@@ -579,14 +588,14 @@ const styles = StyleSheet.create({
   kpiValue: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   card: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 14,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   cardHeaderRow: {
     flexDirection: 'row',
@@ -597,7 +606,7 @@ const styles = StyleSheet.create({
   cardTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginBottom: 12,
   },
   noMargin: {
@@ -617,7 +626,7 @@ const styles = StyleSheet.create({
   },
   periodToggle: {
     flexDirection: 'row',
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     borderRadius: 8,
     padding: 3,
     gap: 2,
@@ -628,8 +637,8 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   periodToggleBtnActive: {
-    backgroundColor: '#ffffff',
-    shadowColor: '#0f172a',
+    backgroundColor: '#111827',
+    shadowColor: '#000000',
     shadowOpacity: 0.08,
     shadowRadius: 3,
     shadowOffset: { width: 0, height: 1 },
@@ -638,10 +647,10 @@ const styles = StyleSheet.create({
   periodToggleText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#64748b',
+    color: '#94a3b8',
   },
   periodToggleTextActive: {
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   windowNav: {
     flexDirection: 'row',
@@ -653,9 +662,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   windowNavBtnDisabled: {
     opacity: 0.45,
@@ -663,15 +672,15 @@ const styles = StyleSheet.create({
   windowNavText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   windowNavTextDisabled: {
-    color: '#64748b',
+    color: '#94a3b8',
   },
   windowRangeLabel: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#64748b',
+    color: '#94a3b8',
   },
   list: {
     gap: 12,
@@ -700,12 +709,12 @@ const styles = StyleSheet.create({
   rowLabel: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
     flexShrink: 1,
   },
   rowMeta: {
     fontSize: 12,
-    color: '#64748b',
+    color: '#94a3b8',
   },
   rowValueGroup: {
     alignItems: 'flex-end',
@@ -713,16 +722,16 @@ const styles = StyleSheet.create({
   rowAmount: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   rowPercent: {
     fontSize: 11,
-    color: '#64748b',
+    color: '#94a3b8',
   },
   progressTrack: {
     height: 7,
     borderRadius: 999,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     overflow: 'hidden',
   },
   progressFill: {
@@ -733,14 +742,14 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: '#e0e7ff',
+    backgroundColor: '#312e81',
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#4338ca',
+    color: '#a5b4fc',
   },
   inlineLoader: {
     flexDirection: 'row',
@@ -751,7 +760,7 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 13,
-    color: '#64748b',
+    color: '#94a3b8',
     textAlign: 'center',
     paddingVertical: 14,
   },

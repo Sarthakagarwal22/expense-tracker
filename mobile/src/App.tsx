@@ -20,6 +20,10 @@ import {
   setStoredToken,
 } from './services/api';
 import { initializeNotifications } from './services/notifications';
+import {
+  clearActiveContext,
+  saveActiveContext,
+} from './services/headlessSmsTask';
 import type { Category, Household, User } from './types';
 
 function isUnauthorizedError(error: unknown): boolean {
@@ -177,6 +181,7 @@ export default function App(): React.JSX.Element {
       // Ignore network/server logout errors and clear local session anyway
     }
     await clearStoredToken();
+    await clearActiveContext();
     resetSessionState();
   }, [resetSessionState]);
 
@@ -263,10 +268,23 @@ export default function App(): React.JSX.Element {
     }
   }, [activeHouseholdId, loadCategoriesWithCache, resetSessionState]);
 
+  const activeHousehold =
+    households.find((h) => h.id === activeHouseholdId) ?? households[0] ?? null;
+
+  useEffect(() => {
+    if (user && activeHousehold) {
+      void saveActiveContext({
+        userId: user.id,
+        householdId: activeHousehold.id,
+        enableContributors: activeHousehold.enable_contributors !== false,
+      });
+    }
+  }, [user, activeHousehold]);
+
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#4f46e5" />
+        <ActivityIndicator size="large" color="#818cf8" />
       </View>
     );
   }
@@ -274,7 +292,7 @@ export default function App(): React.JSX.Element {
   if (sessionError && !user) {
     return (
       <SafeAreaProvider>
-        <StatusBar barStyle="dark-content" />
+        <StatusBar barStyle="light-content" />
         <View style={styles.errorContainer}>
           <View style={styles.errorCard}>
             <Text style={styles.errorTitle}>Connection Issue</Text>
@@ -299,12 +317,9 @@ export default function App(): React.JSX.Element {
     );
   }
 
-  const activeHousehold =
-    households.find((h) => h.id === activeHouseholdId) ?? households[0] ?? null;
-
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle="light-content" />
       <View
         style={
           Platform.OS === 'web' ? styles.webOuterShell : styles.nativeShell
@@ -341,14 +356,14 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   nativeShell: {
     flex: 1,
   },
   webOuterShell: {
     flex: 1,
-    backgroundColor: '#e2e8f0',
+    backgroundColor: '#1e293b',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -356,7 +371,7 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     maxWidth: 480,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     overflow: 'hidden',
   },
   errorContainer: {
@@ -364,27 +379,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 20,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   errorCard: {
     width: '100%',
     maxWidth: 380,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 16,
     padding: 24,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     alignItems: 'center',
   },
   errorTitle: {
     fontSize: 19,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginBottom: 8,
   },
   errorMessage: {
     fontSize: 14,
-    color: '#64748b',
+    color: '#94a3b8',
     textAlign: 'center',
     lineHeight: 20,
     marginBottom: 20,
@@ -394,7 +409,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   retryBtn: {
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#818cf8',
     borderRadius: 8,
     paddingHorizontal: 20,
     paddingVertical: 10,
@@ -405,15 +420,15 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   logoutBtn: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     borderRadius: 8,
     paddingHorizontal: 20,
     paddingVertical: 10,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   logoutBtnText: {
-    color: '#0f172a',
+    color: '#f8fafc',
     fontWeight: '600',
     fontSize: 14,
   },

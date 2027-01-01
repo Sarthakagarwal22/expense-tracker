@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import {
   ActivityIndicator,
@@ -7,6 +7,7 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,12 +16,14 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { WebPullToRefresh } from '../components/WebPullToRefresh';
 import DateTimePicker, {
   type DateTimePickerEvent,
 } from '@react-native-community/datetimepicker';
 import { categoriesApi, expensesApi, queueOfflineExpense } from '../services/api';
 import { filterCategoriesWithAliases } from '../../../shared/sms-parser/categoryAliases';
 import { showAlert } from '../services/dialog';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import {
   formatExpenseNotification,
   notifyExpenseUpdate,
@@ -307,6 +310,20 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [loadingCategories, setLoadingCategories] = useState<boolean>(false);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const keyboardHeight = useKeyboardHeight();
+  const scrollViewRef = useRef<{
+    scrollTo: (options: { y: number; animated?: boolean }) => void;
+  } | null>(null);
+
+  const scrollSplitRowIntoView = (rowIndex: number) => {
+    setTimeout(() => {
+      scrollViewRef.current?.scrollTo({
+        y: Math.max(0, 120 + rowIndex * 90),
+        animated: true,
+      });
+    }, 180);
+  };
   const [categoryPickerOpen, setCategoryPickerOpen] = useState<boolean>(false);
   const [categorySearch, setCategorySearch] = useState<string>('');
   const [localCategories, setLocalCategories] = useState<Category[]>(categories);
@@ -757,11 +774,48 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 96 : 0}
       >
+        <WebPullToRefresh
+          refreshing={refreshing}
+          onRefresh={() => {
+            setRefreshing(true);
+            void Promise.all([
+              categoriesApi
+                .list(household.id)
+                .then((fresh) => setLocalCategories(fresh))
+                .catch(() => {}),
+              onEnsureMembersLoaded ? onEnsureMembersLoaded() : Promise.resolve(),
+            ]).finally(() => setRefreshing(false));
+          }}
+        >
         <ScrollView
+          ref={scrollViewRef as unknown as React.Ref<never>}
           style={styles.container}
-          contentContainerStyle={styles.contentContainer}
+          contentContainerStyle={[
+            styles.contentContainer,
+            Platform.OS !== 'ios' &&
+              keyboardHeight > 0 && { paddingBottom: keyboardHeight + 24 },
+          ]}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                void Promise.all([
+                  categoriesApi
+                    .list(household.id)
+                    .then((fresh) => setLocalCategories(fresh))
+                    .catch(() => {}),
+                  onEnsureMembersLoaded ? onEnsureMembersLoaded() : Promise.resolve(),
+                ]).finally(() => setRefreshing(false));
+              }}
+              tintColor="#818cf8"
+              colors={['#4f46e5']}
+            />
+          }
         >
           <View style={styles.header}>
             <Text style={styles.title}>
@@ -794,7 +848,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                 setErrorMessage(null);
               }}
               placeholder="e.g. Grocery run"
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor="#64748b"
               accessibilityLabel="Expense description"
             />
           </View>
@@ -807,7 +861,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                 value={amount}
                 onChangeText={handleAmountChange}
                 placeholder="0.00"
-                placeholderTextColor="#94a3b8"
+                placeholderTextColor="#64748b"
                 keyboardType="decimal-pad"
                 accessibilityLabel="Expense amount"
               />
@@ -828,11 +882,12 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                     width: '100%',
                     boxSizing: 'border-box',
                     borderRadius: 10,
-                    border: '1px solid #e2e8f0',
-                    backgroundColor: '#ffffff',
+                    border: '1px solid #334155',
+                    backgroundColor: '#1e293b',
+                    colorScheme: 'dark',
                     padding: '0 12px',
                     fontSize: 15,
-                    color: '#0f172a',
+                    color: '#f8fafc',
                     fontFamily:
                       '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
                   },
@@ -965,6 +1020,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                         <TextInput
                           style={styles.catSplitAmountInput}
                           value={row.amount}
+                          onFocus={() => scrollSplitRowIntoView(idx)}
                           onChangeText={(val) => {
                             setCategorySplits((prev) =>
                               prev.map((item, i) =>
@@ -974,7 +1030,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                             setErrorMessage(null);
                           }}
                           placeholder="₹0"
-                          placeholderTextColor="#94a3b8"
+                          placeholderTextColor="#64748b"
                           keyboardType="decimal-pad"
                         />
 
@@ -994,6 +1050,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                       <TextInput
                         style={styles.catSplitDescInput}
                         value={row.description}
+                        onFocus={() => scrollSplitRowIntoView(idx)}
                         onChangeText={(val) =>
                           setCategorySplits((prev) =>
                             prev.map((item, i) =>
@@ -1002,7 +1059,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                           )
                         }
                         placeholder={`Label (optional, defaults to "${description || 'main description'}")`}
-                        placeholderTextColor="#94a3b8"
+                        placeholderTextColor="#64748b"
                       />
                     </View>
                   );
@@ -1092,15 +1149,25 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
               animationType="fade"
               onRequestClose={() => setCategoryPickerOpen(false)}
             >
-              <View style={styles.modalBackdrop}>
+              <View
+                style={[
+                  styles.modalBackdrop,
+                  keyboardHeight > 0 && { paddingBottom: keyboardHeight },
+                ]}
+              >
                 <TouchableOpacity
                   style={styles.modalDismissArea}
                   activeOpacity={1}
                   onPress={() => setCategoryPickerOpen(false)}
                 />
-                <KeyboardAvoidingView
-                  behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                  style={styles.modalSheet}
+                <View
+                  style={[
+                    styles.modalSheet,
+                    keyboardHeight > 0 && {
+                      maxHeight: '85%',
+                      paddingBottom: 12,
+                    },
+                  ]}
                 >
                   <View style={styles.modalHeader}>
                     <Text style={styles.modalTitle}>Select Category</Text>
@@ -1132,7 +1199,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                         value={newCatName}
                         onChangeText={setNewCatName}
                         placeholder="Category name (e.g. Pet Care)"
-                        placeholderTextColor="#94a3b8"
+                        placeholderTextColor="#64748b"
                         autoFocus
                       />
                       <TextInput
@@ -1140,7 +1207,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                         value={newCatBudget}
                         onChangeText={setNewCatBudget}
                         placeholder="Monthly budget ₹ (optional)"
-                        placeholderTextColor="#94a3b8"
+                        placeholderTextColor="#64748b"
                         keyboardType="decimal-pad"
                       />
                       <View style={styles.quickSwatchRow}>
@@ -1178,7 +1245,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                           value={newCatIcon}
                           onChangeText={setNewCatIcon}
                           placeholder="😀"
-                          placeholderTextColor="#94a3b8"
+                          placeholderTextColor="#64748b"
                           maxLength={8}
                           accessibilityLabel="Custom category emoji"
                         />
@@ -1207,7 +1274,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                     value={categorySearch}
                     onChangeText={setCategorySearch}
                     placeholder="Search category, medicine, dinner..."
-                    placeholderTextColor="#94a3b8"
+                    placeholderTextColor="#64748b"
                     autoFocus
                     clearButtonMode="while-editing"
                     autoCorrect={false}
@@ -1232,6 +1299,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                     keyExtractor={(item) => String(item.id)}
                     keyboardShouldPersistTaps="handled"
                     style={styles.modalList}
+                    contentContainerStyle={{ paddingBottom: 16 }}
                     ListEmptyComponent={
                       <Text style={styles.modalEmptyText}>
                         No matching categories
@@ -1297,7 +1365,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                   />
                     </>
                   )}
-                </KeyboardAvoidingView>
+                </View>
               </View>
             </Modal>
           </View>
@@ -1378,7 +1446,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
                     }
                     editable={entry.selected}
                     placeholder="0.00"
-                    placeholderTextColor="#94a3b8"
+                    placeholderTextColor="#64748b"
                     keyboardType="decimal-pad"
                     accessibilityLabel={`Contribution for ${displayName}`}
                   />
@@ -1408,6 +1476,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
             )}
           </TouchableOpacity>
         </ScrollView>
+        </WebPullToRefresh>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -1416,7 +1485,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   flex: {
     flex: 1,
@@ -1434,18 +1503,18 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   subtitle: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#64748b',
+    color: '#94a3b8',
     marginTop: 2,
   },
   autoBanner: {
-    backgroundColor: '#eef2ff',
+    backgroundColor: '#1e1b4b',
     borderWidth: 1,
-    borderColor: '#c7d2fe',
+    borderColor: '#4338ca',
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -1454,12 +1523,12 @@ const styles = StyleSheet.create({
   autoBannerText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#4338ca',
+    color: '#a5b4fc',
   },
   errorBanner: {
-    backgroundColor: '#fef2f2',
+    backgroundColor: '#450a0a',
     borderWidth: 1,
-    borderColor: '#fecaca',
+    borderColor: '#7f1d1d',
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -1468,7 +1537,7 @@ const styles = StyleSheet.create({
   errorText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#dc2626',
+    color: '#f87171',
   },
   fieldGroup: {
     marginBottom: 14,
@@ -1483,26 +1552,26 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#334155',
+    color: '#cbd5e1',
     marginBottom: 6,
   },
   input: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     borderRadius: 10,
     paddingHorizontal: 12,
     height: 44,
     fontSize: 15,
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   dateTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     borderRadius: 10,
     paddingHorizontal: 12,
     height: 44,
@@ -1510,15 +1579,15 @@ const styles = StyleSheet.create({
   dateTriggerText: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   dropdownTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     borderRadius: 10,
     paddingHorizontal: 12,
     height: 46,
@@ -1532,15 +1601,15 @@ const styles = StyleSheet.create({
   dropdownTriggerText: {
     fontSize: 15,
     fontWeight: '500',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   dropdownPlaceholder: {
     fontSize: 15,
-    color: '#64748b',
+    color: '#94a3b8',
   },
   dropdownChevron: {
     fontSize: 16,
-    color: '#64748b',
+    color: '#94a3b8',
     marginLeft: 8,
   },
   categoryDot: {
@@ -1557,7 +1626,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   modalSheet: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     paddingHorizontal: 16,
@@ -1574,22 +1643,22 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   modalCloseText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   modalSearchInput: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
     borderRadius: 10,
     paddingHorizontal: 12,
     height: 42,
     fontSize: 15,
-    color: '#0f172a',
+    color: '#f8fafc',
     marginBottom: 10,
   },
   modalList: {
@@ -1604,7 +1673,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   modalOptionRowSelected: {
-    backgroundColor: '#eef2ff',
+    backgroundColor: '#1e1b4b',
   },
   modalOptionLeft: {
     flexDirection: 'row',
@@ -1614,28 +1683,28 @@ const styles = StyleSheet.create({
   modalOptionText: {
     fontSize: 15,
     fontWeight: '500',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   modalAliasHint: {
     fontSize: 11,
-    color: '#64748b',
+    color: '#94a3b8',
     marginTop: 1,
   },
   modalCheckmark: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   modalEmptyText: {
     textAlign: 'center',
-    color: '#64748b',
+    color: '#94a3b8',
     fontSize: 14,
     paddingVertical: 20,
   },
   splitSection: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     borderRadius: 12,
     padding: 14,
     marginBottom: 20,
@@ -1649,12 +1718,12 @@ const styles = StyleSheet.create({
   },
   splitSummary: {
     fontSize: 12,
-    color: '#64748b',
+    color: '#94a3b8',
   },
   splitEquallyButton: {
-    backgroundColor: '#eff6ff',
+    backgroundColor: '#172554',
     borderWidth: 1,
-    borderColor: '#bfdbfe',
+    borderColor: '#1d4ed8',
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 6,
@@ -1662,7 +1731,7 @@ const styles = StyleSheet.create({
   splitEquallyText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#2563eb',
+    color: '#60a5fa',
   },
   memberRow: {
     flexDirection: 'row',
@@ -1675,16 +1744,16 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 10,
     gap: 8,
   },
   memberChipSelected: {
-    backgroundColor: '#eff6ff',
+    backgroundColor: '#172554',
     borderColor: '#93c5fd',
   },
   checkbox: {
@@ -1695,11 +1764,11 @@ const styles = StyleSheet.create({
     borderColor: '#94a3b8',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
   },
   checkboxSelected: {
-    backgroundColor: '#2563eb',
-    borderColor: '#2563eb',
+    backgroundColor: '#60a5fa',
+    borderColor: '#60a5fa',
   },
   checkmark: {
     fontSize: 11,
@@ -1710,29 +1779,29 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 14,
     fontWeight: '500',
-    color: '#475569',
+    color: '#94a3b8',
   },
   memberNameSelected: {
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   memberAmountInput: {
     width: 96,
     height: 40,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
     borderRadius: 10,
     paddingHorizontal: 10,
     fontSize: 14,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
     textAlign: 'right',
   },
   memberAmountInputDisabled: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     color: '#94a3b8',
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   modalHeaderActions: {
     flexDirection: 'row',
@@ -1742,7 +1811,7 @@ const styles = StyleSheet.create({
   modalNewText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#16a34a',
+    color: '#4ade80',
   },
   quickCreateBox: {
     gap: 10,
@@ -1774,14 +1843,14 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
+    borderColor: '#1e293b',
+    backgroundColor: '#0b1120',
     alignItems: 'center',
     justifyContent: 'center',
   },
   quickEmojiBtnSelected: {
-    borderColor: '#4f46e5',
-    backgroundColor: '#eef2ff',
+    borderColor: '#818cf8',
+    backgroundColor: '#1e1b4b',
   },
   quickEmojiText: {
     fontSize: 17,
@@ -1791,14 +1860,14 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    backgroundColor: '#ffffff',
+    borderColor: '#334155',
+    backgroundColor: '#111827',
     textAlign: 'center',
     fontSize: 17,
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   quickCreateBtn: {
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#818cf8',
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',
@@ -1816,7 +1885,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   splitTogglePill: {
-    backgroundColor: '#eef2ff',
+    backgroundColor: '#1e1b4b',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
@@ -1824,12 +1893,12 @@ const styles = StyleSheet.create({
   splitTogglePillText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   catSplitCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     borderRadius: 12,
     padding: 10,
     gap: 10,
@@ -1838,7 +1907,7 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingBottom: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    borderBottomColor: '#1f2937',
   },
   catSplitTopRow: {
     flexDirection: 'row',
@@ -1852,39 +1921,39 @@ const styles = StyleSheet.create({
   catSplitAmountInput: {
     width: 88,
     height: 42,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
     borderRadius: 10,
     paddingHorizontal: 10,
     fontSize: 14,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
     textAlign: 'right',
   },
   catSplitRemoveBtn: {
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#fef2f2',
+    backgroundColor: '#450a0a',
     alignItems: 'center',
     justifyContent: 'center',
   },
   catSplitRemoveText: {
-    color: '#dc2626',
+    color: '#f87171',
     fontSize: 18,
     fontWeight: '700',
     lineHeight: 20,
   },
   catSplitDescInput: {
     height: 36,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     borderRadius: 8,
     paddingHorizontal: 10,
     fontSize: 13,
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   catSplitFooter: {
     gap: 8,
@@ -1894,17 +1963,17 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   catSplitBalanced: {
-    color: '#16a34a',
+    color: '#4ade80',
   },
   catSplitUnbalanced: {
-    color: '#dc2626',
+    color: '#f87171',
   },
   catSplitActions: {
     flexDirection: 'row',
     gap: 8,
   },
   catSplitHelperBtn: {
-    backgroundColor: '#eef2ff',
+    backgroundColor: '#1e1b4b',
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 8,
@@ -1912,10 +1981,10 @@ const styles = StyleSheet.create({
   catSplitHelperText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   submitButton: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#60a5fa',
     borderRadius: 12,
     height: 48,
     alignItems: 'center',

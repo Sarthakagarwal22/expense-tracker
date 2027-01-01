@@ -60,20 +60,13 @@ export const DashboardSkeleton: React.FC = () => (
     {/* Hero card */}
     <View style={styles.card}>
       <SkeletonBlock width="38%" height={13} />
-      <SkeletonBlock width="58%" height={34} borderRadius={10} style={styles.mt10} />
-      <View style={styles.rowBetweenMt16}>
-        <View style={styles.halfCol}>
-          <SkeletonBlock width="48%" height={12} />
-          <SkeletonBlock width="35%" height={20} style={styles.mt6} />
-        </View>
-        <View style={styles.halfCol}>
-          <SkeletonBlock width="62%" height={12} />
-          <SkeletonBlock width="55%" height={20} style={styles.mt6} />
-        </View>
+      <View style={styles.rowBetweenMt8}>
+        <SkeletonBlock width="58%" height={34} borderRadius={10} />
+        <SkeletonBlock width={40} height={40} borderRadius={20} />
       </View>
     </View>
 
-    {/* Top 5 Budgets at Risk card */}
+    {/* Top 3 Budgets at Risk card */}
     <View style={styles.card}>
       <View style={styles.rowBetween}>
         <SkeletonBlock width="52%" height={16} />
@@ -248,25 +241,25 @@ export const ExpenseDetailSkeleton: React.FC = () => (
 
 const styles = StyleSheet.create({
   block: {
-    backgroundColor: '#e2e8f0',
+    backgroundColor: '#1e293b',
   },
   stack: {
     gap: 12,
   },
   card: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   cardCompact: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   rowBetween: {
     flexDirection: 'row',
@@ -303,7 +296,7 @@ const styles = StyleSheet.create({
     marginTop: 14,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#f1f5f9',
+    borderTopColor: '#1e293b',
   },
   expenseRowNoBorder: {
     flexDirection: 'row',
@@ -319,11 +312,11 @@ const styles = StyleSheet.create({
   },
   kpiCard: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 14,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   center: {
     alignItems: 'center',
@@ -347,12 +340,12 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: 1,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     marginVertical: 18,
   },
   infoBox: {
     width: '48%',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderRadius: 12,
     padding: 12,
   },

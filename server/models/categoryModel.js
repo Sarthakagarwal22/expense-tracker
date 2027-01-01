@@ -1,4 +1,5 @@
 const { getClient, query } = require('../config/database');
+const { getCurrentSalaryMonthRange } = require('../services/salaryMonth');
 
 const CATEGORY_COLUMNS =
   'id, name, color, icon, household_id, created_by, created_at, (household_id IS NULL AND created_by IS NULL) AS is_default';
@@ -36,6 +37,7 @@ function formatCategoryRow(row) {
  */
 async function listCategories(householdId, { startDate, endDate } = {}) {
   if (householdId !== undefined && householdId !== null) {
+    const defaultRange = getCurrentSalaryMonthRange();
     const { rows } = await query(
       `WITH spend_window AS (
          SELECT
@@ -43,8 +45,8 @@ async function listCategories(householdId, { startDate, endDate } = {}) {
            COALESCE(SUM(e.amount), 0)::float AS spent
          FROM expenses e
          WHERE e.household_id = $1
-           AND e.date >= COALESCE($2::date, DATE_TRUNC('month', CURRENT_DATE)::date)
-           AND e.date <= COALESCE($3::date, (DATE_TRUNC('month', CURRENT_DATE) + INTERVAL '1 month - 1 day')::date)
+           AND e.date >= $2::date
+           AND e.date <= $3::date
          GROUP BY e.category_id
        ),
        total_counts AS (
@@ -77,7 +79,7 @@ async function listCategories(householdId, { startDate, endDate } = {}) {
        WHERE (c.household_id IS NULL AND c.created_by IS NULL)
           OR c.household_id = $1
        ORDER BY c.household_id NULLS FIRST, c.name ASC`,
-      [householdId, startDate || null, endDate || null]
+      [householdId, startDate || defaultRange.startDate, endDate || defaultRange.endDate]
     );
     return rows.map(formatCategoryRow);
   }

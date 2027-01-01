@@ -232,6 +232,23 @@ router.put(
   })
 );
 
+router.post(
+  '/bulk-delete',
+  asyncHandler(async (req, res) => {
+    const rawIds = req.body?.ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      throw new AppError('ids must be a non-empty array of expense IDs', 400);
+    }
+    if (rawIds.length > 100) {
+      throw new AppError('Cannot delete more than 100 expenses at once', 400);
+    }
+
+    const parsedIds = rawIds.map((rawId) => parsePositiveInt(rawId, 'id'));
+    const result = await expenseModel.deleteExpensesBatch(parsedIds, req.user.id);
+    res.json({ ok: true, ...result });
+  })
+);
+
 router.delete(
   '/:id',
   asyncHandler(async (req, res) => {

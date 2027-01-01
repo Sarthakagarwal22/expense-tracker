@@ -118,7 +118,7 @@ export const CategoryPieChart: React.FC<CategoryPieChartProps> = ({
                     }
                     d={d}
                     fill={item.color || '#64748b'}
-                    stroke="#ffffff"
+                    stroke="#111827"
                     strokeWidth={2}
                   />
                 );
@@ -196,7 +196,7 @@ export const SpendingBarChart: React.FC<SpendingBarChartProps> = ({
                   x={padLeft - 6}
                   y={y + 4}
                   fontSize={10}
-                  fill="#64748b"
+                  fill="#94a3b8"
                   textAnchor="end"
                 >
                   {formatCompactInr(value)}
@@ -243,7 +243,7 @@ export const SpendingBarChart: React.FC<SpendingBarChartProps> = ({
                   x={x + barWidth / 2}
                   y={padTop + chartHeight + 16}
                   fontSize={10}
-                  fill="#64748b"
+                  fill="#94a3b8"
                   textAnchor="middle"
                 >
                   {label}
@@ -278,14 +278,14 @@ const styles = StyleSheet.create({
   pieCenterCaption: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#64748b',
+    color: '#94a3b8',
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
   pieCenterValue: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginTop: 2,
   },
   barContainer: {

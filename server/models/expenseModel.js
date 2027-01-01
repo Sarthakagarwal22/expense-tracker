@@ -477,6 +477,44 @@ async function splitUpdateExpense(existingId, items, createdBy) {
   return Promise.all(resultIds.map((id) => findById(id)));
 }
 
+/**
+ * Delete multiple expenses atomically within a transaction, restricted strictly
+ * to expenses belonging to households where `userId` is a member.
+ * @param {Array<number>} ids
+ * @param {number|string} userId
+ * @returns {Promise<{ deletedIds: number[], deletedCount: number }>}
+ */
+async function deleteExpensesBatch(ids, userId) {
+  const uniqueIds = Array.from(new Set(ids.map((id) => Number(id)))).filter(
+    (id) => Number.isInteger(id) && id > 0
+  );
+  if (uniqueIds.length === 0) {
+    return { deletedIds: [], deletedCount: 0 };
+  }
+
+  const client = await getClient();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      `DELETE FROM expenses e
+       USING household_members hm
+       WHERE e.household_id = hm.household_id
+         AND hm.user_id = $2
+         AND e.id = ANY($1::int[])
+       RETURNING e.id`,
+      [uniqueIds, userId]
+    );
+    await client.query('COMMIT');
+    const deletedIds = rows.map((r) => Number(r.id));
+    return { deletedIds, deletedCount: deletedIds.length };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   listExpenses,
   countExpenses,
@@ -486,6 +524,7 @@ module.exports = {
   updateExpense,
   splitUpdateExpense,
   deleteExpense,
+  deleteExpensesBatch,
   addContributor,
   removeContributor,
 };

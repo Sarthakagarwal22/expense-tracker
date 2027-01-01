@@ -13,8 +13,10 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { WebPullToRefresh } from '../components/WebPullToRefresh';
 import { authApi } from '../services/api';
 import { confirmAction, showAlert } from '../services/dialog';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import type { Household } from '../types';
 
 export interface HouseholdsScreenProps {
@@ -70,6 +72,7 @@ export const HouseholdsScreen: React.FC<HouseholdsScreenProps> = ({
   const [joinCode, setJoinCode] = useState('');
   const [joining, setJoining] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const keyboardHeight = useKeyboardHeight();
   const [reviewingRequestId, setReviewingRequestId] = useState<number | null>(null);
   const [removingKey, setRemovingKey] = useState<string | null>(null);
   const [updatingSettingsId, setUpdatingSettingsId] = useState<number | null>(null);
@@ -276,13 +279,17 @@ export const HouseholdsScreen: React.FC<HouseholdsScreenProps> = ({
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      <WebPullToRefresh refreshing={refreshing} onRefresh={handlePullToRefresh}>
       <ScrollView
-        contentContainerStyle={styles.container}
+        contentContainerStyle={[
+          styles.container,
+          keyboardHeight > 0 && { paddingBottom: keyboardHeight + 32 },
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={handlePullToRefresh}
-            tintColor="#4f46e5"
+            tintColor="#818cf8"
           />
         }
       >
@@ -300,7 +307,7 @@ export const HouseholdsScreen: React.FC<HouseholdsScreenProps> = ({
             <TextInput
               style={[styles.input, styles.flexInput]}
               placeholder="Household name (e.g. Family Home)"
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor="#64748b"
               value={name}
               onChangeText={setName}
               editable={!creating}
@@ -325,7 +332,7 @@ export const HouseholdsScreen: React.FC<HouseholdsScreenProps> = ({
             <TextInput
               style={[styles.input, styles.flexInput, styles.codeInput]}
               placeholder="Invite code (e.g. A1B2C3D4)"
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor="#64748b"
               value={joinCode}
               onChangeText={(text) => setJoinCode(text.toUpperCase())}
               autoCapitalize="characters"
@@ -551,7 +558,7 @@ export const HouseholdsScreen: React.FC<HouseholdsScreenProps> = ({
                   <TextInput
                     style={[styles.input, styles.flexInput]}
                     placeholder="member@gmail.com"
-                    placeholderTextColor="#94a3b8"
+                    placeholderTextColor="#64748b"
                     value={inviteForm.email}
                     onChangeText={(email) =>
                       updateInviteForm(household.id, { email })
@@ -588,6 +595,7 @@ export const HouseholdsScreen: React.FC<HouseholdsScreenProps> = ({
           );
         })}
       </ScrollView>
+      </WebPullToRefresh>
     </SafeAreaView>
   );
 };
@@ -595,7 +603,7 @@ export const HouseholdsScreen: React.FC<HouseholdsScreenProps> = ({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   container: {
     padding: 16,
@@ -605,41 +613,41 @@ const styles = StyleSheet.create({
   pageTitle: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   pageSubtitle: {
     fontSize: 13,
-    color: '#64748b',
+    color: '#94a3b8',
     marginBottom: 4,
   },
   errorBanner: {
-    backgroundColor: '#fef2f2',
-    color: '#dc2626',
+    backgroundColor: '#450a0a',
+    color: '#f87171',
     borderRadius: 10,
     padding: 12,
     fontSize: 13,
     overflow: 'hidden',
   },
   successBanner: {
-    backgroundColor: '#f0fdf4',
-    color: '#15803d',
+    backgroundColor: '#052e16',
+    color: '#4ade80',
     borderRadius: 10,
     padding: 12,
     fontSize: 13,
     overflow: 'hidden',
   },
   card: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#111827',
     borderRadius: 14,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     gap: 12,
   },
   cardTitle: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   inlineRow: {
     flexDirection: 'row',
@@ -648,13 +656,13 @@ const styles = StyleSheet.create({
   },
   input: {
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
-    color: '#0f172a',
-    backgroundColor: '#ffffff',
+    color: '#f8fafc',
+    backgroundColor: '#111827',
   },
   flexInput: {
     flex: 1,
@@ -664,7 +672,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   primaryBtn: {
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#818cf8',
     borderRadius: 8,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -677,25 +685,25 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   secondaryBtn: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     borderRadius: 8,
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     alignItems: 'center',
     justifyContent: 'center',
   },
   smallSecondaryBtn: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#1e293b',
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
   },
   secondaryBtnText: {
-    color: '#0f172a',
+    color: '#f8fafc',
     fontWeight: '600',
     fontSize: 13,
   },
@@ -708,7 +716,7 @@ const styles = StyleSheet.create({
   householdName: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     marginBottom: 6,
   },
   badgesRow: {
@@ -720,8 +728,8 @@ const styles = StyleSheet.create({
   activeBadge: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#15803d',
-    backgroundColor: '#dcfce7',
+    color: '#4ade80',
+    backgroundColor: '#14532d',
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 999,
@@ -730,8 +738,8 @@ const styles = StyleSheet.create({
   roleBadge: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#475569',
-    backgroundColor: '#f1f5f9',
+    color: '#94a3b8',
+    backgroundColor: '#1e293b',
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 999,
@@ -739,47 +747,47 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   adminBadge: {
-    color: '#4338ca',
-    backgroundColor: '#e0e7ff',
+    color: '#a5b4fc',
+    backgroundColor: '#312e81',
   },
   metaText: {
     fontSize: 12,
-    color: '#64748b',
+    color: '#94a3b8',
   },
   codeBox: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
   codeBoxLabel: {
     fontSize: 12,
-    color: '#64748b',
+    color: '#94a3b8',
   },
   codeBoxValue: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#f8fafc',
     letterSpacing: 1.5,
   },
   shareHint: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#4f46e5',
+    color: '#818cf8',
   },
   settingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -787,18 +795,18 @@ const styles = StyleSheet.create({
   settingTitle: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   settingDesc: {
     fontSize: 12,
-    color: '#64748b',
+    color: '#94a3b8',
     marginTop: 2,
   },
   pendingSection: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#1e293b',
     padding: 12,
     gap: 8,
   },
@@ -807,14 +815,14 @@ const styles = StyleSheet.create({
   },
   inviteSection: {
     borderTopWidth: 1,
-    borderTopColor: '#e2e8f0',
+    borderTopColor: '#1e293b',
     paddingTop: 12,
     gap: 8,
   },
   sectionHeading: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#475569',
+    color: '#94a3b8',
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
@@ -828,30 +836,30 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#e0e7ff',
+    backgroundColor: '#312e81',
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#4338ca',
+    color: '#a5b4fc',
   },
   memberName: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
   },
   memberEmail: {
     fontSize: 12,
-    color: '#64748b',
+    color: '#94a3b8',
   },
   actionPair: {
     flexDirection: 'row',
     gap: 6,
   },
   approveBtn: {
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#818cf8',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 6,
@@ -862,15 +870,15 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   rejectBtn: {
-    backgroundColor: '#fef2f2',
+    backgroundColor: '#450a0a',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#fecaca',
+    borderColor: '#7f1d1d',
   },
   rejectBtnText: {
-    color: '#dc2626',
+    color: '#f87171',
     fontSize: 12,
     fontWeight: '600',
   },
@@ -879,22 +887,22 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   removeBtnText: {
-    color: '#dc2626',
+    color: '#f87171',
     fontSize: 12,
     fontWeight: '600',
   },
   roleToggle: {
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#334155',
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 10,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#0b1120',
   },
   roleToggleText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#0f172a',
+    color: '#f8fafc',
     textTransform: 'capitalize',
   },
 });

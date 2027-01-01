@@ -11,6 +11,7 @@ import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import com.facebook.react.HeadlessJsTaskService
 
 /**
  * Local-only NotificationListenerService for Expense Tracker.
@@ -72,13 +73,10 @@ class BankNotificationListenerService : NotificationListenerService() {
             "otp",
             "one time password",
             "verification code",
-            "credited",
-            "received",
             "refund",
             "cashback",
             "statement generated",
             "due on",
-            "offer",
             "pre-approved"
         )
     }
@@ -128,10 +126,33 @@ class BankNotificationListenerService : NotificationListenerService() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
 
-        // On Android 10+, background startActivity() is restricted by the OS.
-        // Posting a high-priority local notification with a PendingIntent works
-        // reliably in every state — tapping it opens Expense Tracker directly.
-        postDetectedNotification(launchIntent, combined)
+        // Try silent on-device Headless JS auto-add first (raw SMS never leaves device).
+        // If Android restricts background service start, fall back to the tap-to-add notification.
+        val startedHeadless = tryStartHeadlessTask(
+            sender = if (isDltHeader) dltCandidate else title.trim(),
+            text = combined,
+            source = pkg
+        )
+        if (!startedHeadless) {
+            postDetectedNotification(launchIntent, combined)
+        }
+    }
+
+    private fun tryStartHeadlessTask(sender: String, text: String, source: String): Boolean {
+        return try {
+            val serviceIntent = Intent(applicationContext, BankSmsHeadlessTaskService::class.java).apply {
+                putExtra("sender", sender)
+                putExtra("text", text)
+                putExtra("source", source)
+            }
+            applicationContext.startService(serviceIntent)
+            HeadlessJsTaskService.acquireWakeLockNow(applicationContext)
+            Log.d(TAG, "Started headless SMS auto-add task for $source")
+            true
+        } catch (err: Exception) {
+            Log.w(TAG, "Headless task start blocked, falling back to tap notification: ${err.message}")
+            false
+        }
     }
 
     private fun postDetectedNotification(launchIntent: Intent, previewText: String) {
