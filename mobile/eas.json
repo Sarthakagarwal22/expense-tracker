@@ -9,7 +9,7 @@
       "distribution": "internal",
       "channel": "development",
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://expense-tracker-m2t9.onrender.com/api"
+        "EXPO_PUBLIC_API_URL": "https://expense-tracker-api.expense-tracker-0907.workers.dev/api"
       }
     },
     "preview": {
@@ -22,14 +22,14 @@
         "simulator": false
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://expense-tracker-m2t9.onrender.com/api"
+        "EXPO_PUBLIC_API_URL": "https://expense-tracker-api.expense-tracker-0907.workers.dev/api"
       }
     },
     "production": {
       "autoIncrement": true,
       "channel": "production",
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://expense-tracker-m2t9.onrender.com/api"
+        "EXPO_PUBLIC_API_URL": "https://expense-tracker-api.expense-tracker-0907.workers.dev/api"
       }
     }
   },
